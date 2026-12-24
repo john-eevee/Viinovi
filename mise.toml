@@ -1,5 +1,6 @@
 [tools]
 swift = "6.4.3"
+rust = { version = "1.100.1", profile = "minimal" }
 swiftlint = "0.65.1"
 actionlint = "1.7.12"
 pkl = "0.33.0"
@@ -22,15 +23,26 @@ run = "cog check"
 description = "Resolve dependencies and refresh Package.resolved"
 run = "swift package resolve"
 
+[tasks.fingerprint]
+description = "Build the vendored Rust static library for debug builds and tests"
+run = "cargo build --locked --lib --manifest-path vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+
+[tasks.fingerprint-release]
+description = "Build the optimized Rust static library"
+run = "cargo build --locked --lib --release --manifest-path vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+
 [tasks.build]
+depends = ["fingerprint"]
 description = "Build the debug server with the locked dependencies"
 run = "swift build --force-resolved-versions"
 
 [tasks.release]
+depends = ["fingerprint-release"]
 description = "Build the optimized server"
 run = "swift build --configuration release --force-resolved-versions"
 
 [tasks.serve]
+depends = ["fingerprint"]
 description = "Start the local HTTP server"
 run = 'STEMMA_CONFIG="${STEMMA_CONFIG-config/server.pkl}" swift run --force-resolved-versions stemma'
 
@@ -51,10 +63,12 @@ description = "Check Swift and GitHub Actions workflows"
 run = ["swiftlint lint --strict", "actionlint"]
 
 [tasks.test]
+depends = ["fingerprint"]
 description = "Run Swift Testing"
 run = "swift test --force-resolved-versions"
 
 [tasks.coverage]
+depends = ["fingerprint"]
 description = "Run tests and enforce 80% line coverage in Sources/Stemma"
 run = [
   "swift test --force-resolved-versions --enable-code-coverage",

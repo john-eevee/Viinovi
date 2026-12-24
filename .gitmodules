@@ -1,0 +1,3 @@
+[submodule "vendored/structural-fingerprint"]
+	path = vendored/structural-fingerprint
+	url = https://github.com/john-eevee/stemma-structural-fingerprint.git

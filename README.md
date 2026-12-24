@@ -32,6 +32,7 @@ Experiment execution, storage and verification are still in design.
 Install [mise](https://mise.jdx.dev/) and run these commands from the repository root.
 
 ```sh
+git submodule update --init --recursive
 mise trust
 mise install
 mise run setup
@@ -46,6 +47,31 @@ curl -fsS http://127.0.0.1:8080/health
 ```
 
 Press Ctrl+C to shut down.
+
+## Structural fingerprints
+
+The Swift `Stemma` module uses the vendored [Rust library](vendored/structural-fingerprint)
+to fingerprint artifacts. The build, serve, test and coverage tasks compile
+the locked Rust static library before SwiftPM links it. For direct SwiftPM
+commands, run `mise run fingerprint` first, or `mise run fingerprint-release`
+for a release build.
+
+```swift
+import Foundation
+import Stemma
+
+let json = Fingerprinter(format: .json)
+let digest = try json.digest(.bytes(Data("{\"a\":1}".utf8)))
+let manifest = try json.manifest(.path("result.json"))
+```
+
+The digest is 32 bytes and the manifest is JSON. Both methods run synchronously.
+Use a `Fingerprinter.CancellationToken` to cancel work from another thread.
+For CRAM, pass the reference sequence as `referenceFASTA`. The library
+[documents supported formats and modes](vendored/structural-fingerprint/README.md).
+
+GitHub Actions checks out the submodule. If it requires separate access,
+set `STEMMA_SUBMODULE_TOKEN` to a token with read access to both repositories.
 
 ## Configuration
 

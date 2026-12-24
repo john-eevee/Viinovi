@@ -14,6 +14,10 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
   ],
   targets: [
+    .systemLibrary(
+      name: "StructuralFingerprint",
+      path: "vendored/structural-fingerprint/include"
+    ),
     .target(
       name: "Stemma",
       dependencies: [
@@ -21,6 +25,11 @@ let package = Package(
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "PklSwift", package: "pkl-swift"),
+        "StructuralFingerprint",
+      ],
+      linkerSettings: [
+        .unsafeFlags(["-L", ".build/rust/debug"], .when(configuration: .debug)),
+        .unsafeFlags(["-L", ".build/rust/release"], .when(configuration: .release)),
       ]
     ),
     .executableTarget(name: "StemmaServer", dependencies: ["Stemma"]),
