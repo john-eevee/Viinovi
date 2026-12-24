@@ -1,0 +1,12 @@
+.build/
+*.profraw
+*.profdata
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+.env
+.env.*
+!.env.example
+mise.local.toml

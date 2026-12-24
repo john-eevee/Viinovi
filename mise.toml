@@ -1,0 +1,59 @@
+[tools]
+swift = "6.4.3"
+swiftlint = "0.65.1"
+actionlint = "1.7.12"
+python = "3.14.10"
+
+[tasks.resolve]
+description = "Resolve dependencies and refresh Package.resolved"
+run = "swift package resolve"
+
+[tasks.build]
+description = "Build the debug server with the locked dependencies"
+run = "swift build --force-resolved-versions"
+
+[tasks.release]
+description = "Build the optimized server"
+run = "swift build --configuration release --force-resolved-versions"
+
+[tasks.serve]
+description = "Start the local HTTP server"
+run = "swift run --force-resolved-versions stemma"
+
+[tasks.fmt]
+description = "Format Swift files in place"
+run = "swift format format -ir Package.swift Sources Tests"
+
+[tasks.fmt-check]
+description = "Check formatting without editing files"
+run = "swift format lint --strict -r Package.swift Sources Tests"
+
+[tasks.lint]
+description = "Check Swift and GitHub Actions workflows"
+run = ["swiftlint lint --strict", "actionlint"]
+
+[tasks.test]
+description = "Run Swift Testing"
+run = "swift test --force-resolved-versions"
+
+[tasks.coverage]
+description = "Run tests and enforce 80% line coverage in Sources/Stemma"
+run = [
+  "swift test --force-resolved-versions --enable-code-coverage",
+  "python scripts/report.py",
+]
+
+[tasks.score]
+description = "Report line coverage and the percentage of Swift files with no lint violations"
+depends = ["coverage"]
+run = "python scripts/report.py --score"
+
+[tasks.check]
+description = "Run local quality checks"
+depends = ["fmt-check", "score"]
+run = "actionlint"
+
+[tasks.ci]
+description = "Run quality checks and build the release binary"
+depends = ["check"]
+run = "mise run release"
