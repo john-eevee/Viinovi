@@ -1,0 +1,4 @@
+module ServerConfig
+
+/// TCP port on the loopback interface.
+port: Int(isBetween(1, 65535)) = 8080

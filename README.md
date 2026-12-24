@@ -44,19 +44,42 @@ returns `ok`.
 curl -fsS http://127.0.0.1:8080/health
 ```
 
-Set `STEMMA_PORT` to choose another port. Press Ctrl+C to shut down.
+Press Ctrl+C to shut down.
+
+## Configuration
+
+`mise run serve` reads [config/server.pkl](config/server.pkl) at startup.
+It amends [ServerConfig.pkl](config/ServerConfig.pkl), which restricts the
+port to an integer from 1 to 65535. Edit the file or point `STEMMA_CONFIG`
+at another local module. Relative paths start at the working directory.
+
+```sh
+mise run config-check
+STEMMA_CONFIG=config/server.pkl STEMMA_PORT=9000 mise run serve
+```
+
+`STEMMA_PORT` overrides the file's port. A missing or invalid configured
+module stops startup even when the port is overridden. If you launch the
+binary directly without `STEMMA_CONFIG`, the default port is 8080.
+
+PklSwift launches the `pkl` executable from `PATH` or `PKL_EXEC` when a
+module is configured. Mise installs it for local development. Evaluation
+allows local and built-in modules, blocks external resource reads and
+times out after five seconds.
 
 ## Development
 
-Hummingbird handles HTTP and graceful shutdown. Swift Configuration reads
-the port, SwiftLog records requests, and Hummingbird's metrics middleware
-uses Swift Metrics. A metrics backend is needed to export those measurements.
+Hummingbird handles HTTP and graceful shutdown. PklSwift loads the file, and
+Swift Configuration reads the environment. SwiftLog records requests.
+Hummingbird's metrics middleware uses Swift Metrics. A metrics backend is
+needed to export those measurements.
 
 | Command | Purpose |
 | --- | --- |
 | `mise run build` | Build the server |
 | `mise run test` | Run the Swift Testing suite |
 | `mise run fmt` | Format Swift files with the toolchain's formatter |
+| `mise run config-check` | Evaluate the selected Pkl module and print its JSON |
 | `mise run lint` | Run SwiftLint and actionlint |
 | `mise run coverage` | Measure line coverage and write `.build/reports/coverage.json` |
 | `mise run score` | Report coverage and the share of Swift files with zero lint violations |

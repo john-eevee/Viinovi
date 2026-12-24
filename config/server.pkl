@@ -1,0 +1,4 @@
+amends "ServerConfig.pkl"
+
+// Override the default here or set STEMMA_PORT at startup.
+port = 8080

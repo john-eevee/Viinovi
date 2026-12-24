@@ -9,6 +9,7 @@ let package = Package(
   ],
   dependencies: [
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.29.0"),
+    .package(url: "https://github.com/apple/pkl-swift.git", from: "0.11.0"),
     .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
   ],
@@ -19,6 +20,7 @@ let package = Package(
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
+        .product(name: "PklSwift", package: "pkl-swift"),
       ]
     ),
     .executableTarget(name: "StemmaServer", dependencies: ["Stemma"]),

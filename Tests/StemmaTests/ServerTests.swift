@@ -4,7 +4,7 @@ import Testing
 @testable import Stemma
 
 @Test func healthReturnsPlainText() async throws {
-  let app = try makeApplication(environment: [:])
+  let app = try await makeApplication(environment: [:])
   try await app.test(.router) { client in
     try await client.execute(uri: "/health", method: .get) { response in
       #expect(response.status == .ok)
@@ -14,7 +14,7 @@ import Testing
 }
 
 @Test func unknownRouteReturnsNotFound() async throws {
-  let app = try makeApplication(environment: [:])
+  let app = try await makeApplication(environment: [:])
   try await app.test(.router) { client in
     try await client.execute(uri: "/unknown", method: .get) { response in
       #expect(response.status == .notFound)
@@ -22,20 +22,20 @@ import Testing
   }
 }
 
-@Test func bindsToLoopbackByDefault() throws {
-  let app = try makeApplication(environment: [:])
+@Test func bindsToLoopbackByDefault() async throws {
+  let app = try await makeApplication(environment: [:])
   #expect(app.configuration.address == .hostname("127.0.0.1", port: 8080))
 }
 
 @Test(arguments: [1, 9000, 65535])
-func acceptsValidPorts(port: Int) throws {
-  let app = try makeApplication(environment: ["STEMMA_PORT": String(port)])
+func acceptsValidPorts(port: Int) async throws {
+  let app = try await makeApplication(environment: ["STEMMA_PORT": String(port)])
   #expect(app.configuration.address == .hostname("127.0.0.1", port: port))
 }
 
 @Test(arguments: ["", "abc", "-1", "0", "65536"])
-func rejectsInvalidPorts(value: String) {
-  #expect(throws: ServerError.invalidPort) {
-    try makeApplication(environment: ["STEMMA_PORT": value])
+func rejectsInvalidPorts(value: String) async {
+  await #expect(throws: ServerError.invalidPort) {
+    try await makeApplication(environment: ["STEMMA_PORT": value])
   }
 }

@@ -3,6 +3,7 @@ swift = "6.4.3"
 swiftlint = "0.65.1"
 actionlint = "1.7.12"
 python = "3.14.10"
+pkl = "0.33.0"
 
 [tasks.resolve]
 description = "Resolve dependencies and refresh Package.resolved"
@@ -18,7 +19,11 @@ run = "swift build --configuration release --force-resolved-versions"
 
 [tasks.serve]
 description = "Start the local HTTP server"
-run = "swift run --force-resolved-versions stemma"
+run = 'STEMMA_CONFIG="${STEMMA_CONFIG-config/server.pkl}" swift run --force-resolved-versions stemma'
+
+[tasks.config-check]
+description = "Evaluate the server Pkl configuration"
+run = 'pkl eval --no-project --allowed-modules=file:,pkl: --allowed-resources= --timeout=5 -f json "${STEMMA_CONFIG-config/server.pkl}"'
 
 [tasks.fmt]
 description = "Format Swift files in place"
@@ -50,7 +55,7 @@ run = "python scripts/report.py --score"
 
 [tasks.check]
 description = "Run local quality checks"
-depends = ["fmt-check", "score"]
+depends = ["fmt-check", "config-check", "score"]
 run = "actionlint"
 
 [tasks.ci]
