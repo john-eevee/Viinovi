@@ -2,6 +2,7 @@ included:
   - Package.swift
   - Sources
   - Tests
+  - scripts
 
 opt_in_rules:
   - empty_count

@@ -2,7 +2,6 @@
 swift = "6.4.3"
 swiftlint = "0.65.1"
 actionlint = "1.7.12"
-python = "3.14.10"
 pkl = "0.33.0"
 
 [tasks.resolve]
@@ -27,11 +26,11 @@ run = 'pkl eval --no-project --allowed-modules=file:,pkl: --allowed-resources= -
 
 [tasks.fmt]
 description = "Format Swift files in place"
-run = "swift format format -ir Package.swift Sources Tests"
+run = "swift format format -ir Package.swift Sources Tests scripts"
 
 [tasks.fmt-check]
 description = "Check formatting without editing files"
-run = "swift format lint --strict -r Package.swift Sources Tests"
+run = "swift format lint --strict -r Package.swift Sources Tests scripts"
 
 [tasks.lint]
 description = "Check Swift and GitHub Actions workflows"
@@ -45,13 +44,13 @@ run = "swift test --force-resolved-versions"
 description = "Run tests and enforce 80% line coverage in Sources/Stemma"
 run = [
   "swift test --force-resolved-versions --enable-code-coverage",
-  "python scripts/report.py",
+  "swift scripts/report.swift",
 ]
 
 [tasks.score]
 description = "Report line coverage and the percentage of Swift files with no lint violations"
 depends = ["coverage"]
-run = "python scripts/report.py --score"
+run = "swift scripts/report.swift --score"
 
 [tasks.check]
 description = "Run local quality checks"
