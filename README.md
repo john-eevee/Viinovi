@@ -34,6 +34,7 @@ Install [mise](https://mise.jdx.dev/) and run these commands from the repository
 ```sh
 mise trust
 mise install
+mise run setup
 mise run serve
 ```
 
@@ -68,6 +69,11 @@ allows local and built-in modules, blocks external resource reads and
 times out after five seconds.
 
 ## Development
+
+Run `mise run setup` once per clone to install the Git hooks. Before each
+commit, hk checks formatting, lint and the Pkl configuration. Cocogitto
+checks the message against Conventional Commits. Use `mise run commits`
+to check the full history.
 
 Hummingbird handles HTTP and graceful shutdown. PklSwift loads the file, and
 Swift Configuration reads the environment. SwiftLog records requests.

@@ -1,0 +1,25 @@
+amends "package://github.com/jdx/hk/releases/download/v2.15.0/hk@2.15.0#/Config.pkl"
+
+min_hk_version = "2.15.0"
+fail_fast = true
+
+hooks {
+  ["pre-commit"] {
+    fix = false
+    stash = "none"
+    steps {
+      ["quality"] {
+        check = "mise run pre-commit"
+      }
+    }
+  }
+
+  ["commit-msg"] {
+    fix = false
+    steps {
+      ["conventional-commit"] {
+        check = "cog verify --file '{{commit_msg_file}}' --ignore-merge-commits --ignore-fixup-commits"
+      }
+    }
+  }
+}

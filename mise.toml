@@ -3,6 +3,20 @@ swift = "6.4.3"
 swiftlint = "0.65.1"
 actionlint = "1.7.12"
 pkl = "0.33.0"
+hk = "2.15.0"
+cocogitto = "7.0.0"
+
+[tasks.setup]
+description = "Validate and install the repository Git hooks"
+run = ["hk validate --deny-warnings", "hk install --mise"]
+
+[tasks.pre-commit]
+description = "Check formatting, lint and Pkl configuration before committing"
+depends = ["fmt-check", "lint", "config-check"]
+
+[tasks.commits]
+description = "Validate commit history with Cocogitto"
+run = "cog check"
 
 [tasks.resolve]
 description = "Resolve dependencies and refresh Package.resolved"
@@ -59,5 +73,5 @@ run = "actionlint"
 
 [tasks.ci]
 description = "Run quality checks and build the release binary"
-depends = ["check"]
+depends = ["check", "commits"]
 run = "mise run release"
