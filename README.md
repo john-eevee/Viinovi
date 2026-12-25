@@ -16,18 +16,29 @@
 
 ---
 
-## Where did the result change?
+## What makes a result reproducible?
 
-You revise a script that cleans a dataset. The final report changes too.
-Did the cleaning step produce different data, or did the difference appear
-later? If the cleaned data stayed identical, which parts of the analysis
-could you reuse?
+You change a data cleaning rule and rerun an analysis. The estimated effect
+is smaller. Did the new rule change the result, or did the analysis draw a
+different random sample?
 
-Stemma is designed to answer those questions by keeping a history of each
-experiment. Every run will record the inputs, code, parameters and environment
-behind each step, along with the outputs it produced. You’ll be able to trace
-a result back to its sources and compare two runs at the point where they
-first diverged.
+An isolated computing environment can keep software versions and dependencies
+fixed. Two runs inside it can still draw different samples, and parallel
+calculations can round differently when they add values in a different order.
+To isolate the effect of the cleaning rule, you can hold the random seed
+fixed, record which observations were sampled and repeat the comparison
+across several seeds. That shows how much the estimate varies by chance.
+
+**What counts as the same result depends on the research question.** A byte
+checksum can detect a change in a file, even when the only difference is
+whitespace. A structural fingerprint can recognize the same JSON data after
+its object keys have been reordered. For a numerical estimate, researchers
+may instead agree in advance on a tolerance that reflects the precision
+their question requires.
+
+Stemma will record the inputs, code, parameters and environment behind each
+step, along with the outputs it produced. You’ll be able to trace a difference
+back to the first step where it appeared and inspect what changed there.
 
 ## How an experiment will work
 
@@ -35,15 +46,12 @@ first diverged.
   inputs that depend on it. Stemma will run the steps locally in dependency
   order and preserve the history of each run.
 - **Verify a baseline.** Choose a previous run and repeat the work without
-  cached results. Stemma will compare each output with its baseline before
-  starting dependent steps. At the first difference, it will preserve both
-  outputs and identify the step and output that changed.
+  cached results. Stemma’s first verification mode will require an exact byte
+  match before starting dependent steps. At the first difference, it will
+  preserve both outputs and identify the step and output that changed.
 - **Explore a variation.** Fork the experiment to try new inputs, parameters
   or code. Each branch will have its own history and baseline, with a record
   of where it began.
-
-A matching checksum establishes that two outputs contain the same bytes.
-Judging whether a result is scientifically sound remains part of the analysis.
 
 ## Project guide
 
