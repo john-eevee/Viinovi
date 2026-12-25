@@ -7,8 +7,20 @@ extension Database {
     switch version {
     case 0:
       try execute(sql: Self.initialSchema)
-      try execute(sql: "PRAGMA user_version = 1")
+      fallthrough
     case 1:
+      try execute(
+        sql: """
+          CREATE TABLE artifact_uploads (
+            id BLOB PRIMARY KEY NOT NULL,
+            request BLOB,
+            artifact_id BLOB UNIQUE REFERENCES artifacts(id),
+            CHECK ((request IS NULL) != (artifact_id IS NULL)),
+            CHECK (artifact_id IS NULL OR artifact_id = id)
+          )
+          """)
+      try execute(sql: "PRAGMA user_version = 2")
+    case 2:
       break
     default:
       throw ArtifactCatalogError.unsupportedCatalogVersion(version ?? -1)

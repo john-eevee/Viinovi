@@ -2,3 +2,7 @@ amends "ServerConfig.pkl"
 
 // Override the default here or set STEMMA_PORT at startup.
 port = 8080
+
+// Set storage to a new S3Storage with your endpoint and versioned bucket.
+// Use AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY and optionally AWS_SESSION_TOKEN.
+storage = null

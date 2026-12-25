@@ -25,25 +25,31 @@ struct SQLiteArtifactRepository: ArtifactRepository {
   }
 
   func register(_ registration: ArtifactRegistration) async throws -> ArtifactID {
-    guard registration.isValid else { throw ArtifactCatalogError.invalidRegistration }
     let id = ArtifactID()
-    let digest = registration.blob.digest
     try await queue.write { database in
-      try database.execute(
-        sql: """
-          INSERT INTO artifacts(id, algorithm, digest, registration, registered_at, integrity)
-          VALUES (?, ?, ?, ?, ?, ?)
-          """,
-        arguments: [
-          encode(id), Data(digest.algorithm.utf8), digest.bytes, encode(registration),
-          encode(Date()), encode(ArtifactIntegrity.unverified),
-        ]
-      )
-      if let reference = registration.fingerprint {
-        try insertReference(reference, for: id, in: database)
-      }
+      try insert(registration, id: id, in: database)
     }
     return id
+  }
+
+  func insert(
+    _ registration: ArtifactRegistration, id: ArtifactID, in database: Database
+  ) throws {
+    guard registration.isValid else { throw ArtifactCatalogError.invalidRegistration }
+    let digest = registration.blob.digest
+    try database.execute(
+      sql: """
+        INSERT INTO artifacts(id, algorithm, digest, registration, registered_at, integrity)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+      arguments: [
+        encode(id), Data(digest.algorithm.utf8), digest.bytes, encode(registration),
+        encode(Date()), encode(ArtifactIntegrity.unverified),
+      ]
+    )
+    if let reference = registration.fingerprint {
+      try insertReference(reference, for: id, in: database)
+    }
   }
 
   func lookup(digest: ArtifactDigest) async throws -> [ArtifactID] {

@@ -2,3 +2,15 @@ module ServerConfig
 
 /// TCP port on the loopback interface.
 port: Int(isBetween(1, 65535)) = 8080
+
+/// Omit storage to disable direct uploads. Credentials come from the environment.
+class S3Storage {
+  endpoint: String(matches(Regex("https?://[^/?#]+/?")))
+  bucket: String(!isEmpty)
+  region: String(!isEmpty) = "us-east-1"
+  pathStyle: Boolean = true
+  uploadTTLSeconds: Int(isBetween(1, 604800)) = 900
+  catalogPath: String(!isEmpty) = "catalog.sqlite"
+}
+
+storage: S3Storage? = null

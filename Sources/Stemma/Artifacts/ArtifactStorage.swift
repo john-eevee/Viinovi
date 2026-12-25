@@ -16,7 +16,7 @@ struct ArtifactDownload: Sendable {
   let storageChecksum: ArtifactDigest?
 }
 
-/// Boundary to the future object-store connector. No backend or credentials are assumed.
+/// Read boundary for immutable objects. Uploads use a separate signed PUT and confirmation.
 protocol ArtifactStorage: Sendable {
   /// Reads metadata without downloading the blob. A missing comparable checksum is nil.
   func metadata(for location: ArtifactLocation) async throws -> ArtifactStorageMetadata

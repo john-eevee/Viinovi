@@ -1,5 +1,5 @@
 {
-  "originHash" : "69dbec1c9f7e50647f1d30d97eee0fbf24193c9767e75cec6694af3171ea4462",
+  "originHash" : "fcce553218662810edee1b842d814b1205c1e1063d0d8a566ccac07dd3aa887e",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -29,6 +29,15 @@
       }
     },
     {
+      "identity" : "jmespath.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/jmespath/jmespath.swift.git",
+      "state" : {
+        "revision" : "7b8e32f1d38028c2fd640d6fd45b233707a17489",
+        "version" : "1.2.0"
+      }
+    },
+    {
       "identity" : "pkl-swift",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/apple/pkl-swift.git",
@@ -44,6 +53,15 @@
       "state" : {
         "revision" : "c2b5dffeeb4c7a3a212764e5b0043c48e7de4cc7",
         "version" : "0.5.4"
+      }
+    },
+    {
+      "identity" : "soto-core",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/soto-project/soto-core.git",
+      "state" : {
+        "revision" : "ec5350a06db69bb5861d2805e490c421ce7707a0",
+        "version" : "7.18.1"
       }
     },
     {

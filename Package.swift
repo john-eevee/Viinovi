@@ -8,6 +8,10 @@ let package = Package(
     .executable(name: "stemma", targets: ["StemmaServer"])
   ],
   dependencies: [
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
+    .package(url: "https://github.com/soto-project/soto-core.git", from: "7.18.0"),
+    .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
+    .package(url: "https://github.com/apple/swift-crypto.git", from: "5.4.0"),
     .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.29.0"),
     .package(url: "https://github.com/apple/pkl-swift.git", from: "0.11.0"),
@@ -22,6 +26,11 @@ let package = Package(
     .target(
       name: "Stemma",
       dependencies: [
+        .product(name: "NIOHTTP1", package: "swift-nio"),
+        .product(name: "_NIOFileSystem", package: "swift-nio"),
+        .product(name: "SotoSignerV4", package: "soto-core"),
+        .product(name: "AsyncHTTPClient", package: "async-http-client"),
+        .product(name: "Crypto", package: "swift-crypto"),
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "Configuration", package: "swift-configuration"),
         .product(name: "Logging", package: "swift-log"),
@@ -38,6 +47,8 @@ let package = Package(
     .testTarget(
       name: "StemmaTests",
       dependencies: [
+        .product(name: "AsyncHTTPClient", package: "async-http-client"),
+        .product(name: "Crypto", package: "swift-crypto"),
         "Stemma",
         .product(name: "GRDB", package: "GRDB.swift"),
         .product(name: "HummingbirdTesting", package: "hummingbird"),

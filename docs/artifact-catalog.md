@@ -115,6 +115,99 @@ requiring fresh verification should check that this particular job matched.
 Inspection provides the registration’s current integrity and evidence.
 Run CPU-intensive comparisons on a bounded execution resource.
 
+## Direct S3 uploads
+
+Clients send file bytes directly to object storage using signed URLs.
+Stemma coordinates the upload and verifies the stored object before
+registration. The upload endpoints are available only when the Pkl module
+defines `storage`.
+
+### Configuration
+
+Set `storage` in [server.pkl](../config/server.pkl) to an instance of
+`S3Storage` from [ServerConfig.pkl](../config/ServerConfig.pkl). The endpoint
+must be reachable from both the client and the server. Use HTTPS outside
+local development.
+
+| Setting | Purpose |
+| --- | --- |
+| `endpoint` | Required S3 service origin, including scheme and optional port, without a bucket or path |
+| `bucket` | Required existing bucket with versioning enabled |
+| `region` | Signing region, defaulting to `us-east-1` |
+| `pathStyle` | Put the bucket in the path by default. Set to false for bucket-prefixed hostnames |
+| `uploadTTLSeconds` | PUT URL lifetime, from 1 to 604800 seconds. The default is 900 |
+| `catalogPath` | Persistent SQLite file, defaulting to `catalog.sqlite` in the working directory |
+
+Supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the server environment.
+Temporary credentials also require `AWS_SESSION_TOKEN` and may expire sooner
+than the signed URL. The server needs permission to put objects and read
+current and versioned objects under the bucket's `artifacts/` prefix. For
+multipart uploads it also needs permission to list parts and abort uploads.
+The provider must support Signature V4, conditional writes and versioned
+reads. Single PUTs require whole-object SHA-256 metadata. Browser uploads
+need bucket CORS rules allowing PUT and the returned headers from the
+client's origin.
+
+### Start an upload
+
+Send a JSON request to `POST /artifacts/uploads` with `sha256` (base64 of
+the 32 digest bytes for the entire file), `byteCount` and an optional
+`originalName`. Stemma reserves a unique key and returns an `uploadID`.
+Keep this ID to resume after a restart. Stemma stores the expected identity
+and bucket, never the signed URLs or credentials.
+
+**Up to 5 GiB**, the response includes a single `url`, `headers` and
+`expiresInSeconds`. Send the raw file with a PUT and every returned header.
+The signature binds the checksum and requires a new object. Stemma checks
+the full SHA-256, size and version ID from one HEAD response at completion.
+
+### Resume a multipart upload
+
+**Above 5 GiB**, Stemma starts an S3 multipart upload and stores its provider
+ID in SQLite. The response includes `partSize`, `partCount`, `uploadedParts`
+and `assembled`. Parts start at 64 MiB and grow in whole MiB increments to
+stay within 10,000 parts. The last part can be shorter. Stemma accepts up to
+10,000 parts of 5 GiB each, subject to the provider's object size limit.
+
+1. Request a signed URL for each missing part with
+   `POST /artifacts/uploads/{uploadID}/parts/{number}`. Part numbers begin at
+   one. The response includes the URL, its lifetime, the zero-based byte
+   `offset` and exact `byteCount`. PUT that range of the file to the URL.
+2. After an interruption, call `GET /artifacts/uploads/{uploadID}`. Stemma
+   lists the parts recorded by S3 across all pages. `uploadedParts` includes
+   only parts of the expected size. Request fresh URLs for the remaining
+   numbers. Uploading a part again replaces that part.
+3. If `assembled` is true, skip the PUTs and retry completion. If the
+   response already contains `artifactID`, registration has succeeded.
+   To abandon an unfinished multipart upload, stop sending parts and call
+   `DELETE /artifacts/uploads/{uploadID}` before assembly.
+
+The URL lifetime applies to each PUT. Keep signed URLs private. For more
+details, see the [S3 part limits](https://docs.aws.amazon.com/AmazonS3/latest/userguide/qfacts.html)
+and [ListParts](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListParts.html).
+
+### Complete and verify
+
+Call `POST /artifacts/uploads/{uploadID}/complete` with an empty body.
+For multipart uploads, Stemma checks that every part has the expected size
+and sends the ordered part numbers and ETags to S3. It saves the assembled
+version ID before streaming that exact revision through SHA-256. The server
+counts the bytes as it reads them, without staging a second file. S3's
+composite checksum and ETags cannot establish the original file's SHA-256.
+See [S3 checksum types](https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity-upload.html).
+
+Completion waits for verification and can take time for large files.
+An interrupted verification can be retried against the saved revision.
+If S3 assembled the object but the completion response was lost, Stemma
+can recover the version with HEAD and verify the bytes before registration.
+
+Only a matching digest and byte count allow registration. Completion returns
+`artifactID` and repeating it returns the same ID. A missing part or mismatch
+returns HTTP 409. Missing version IDs, malformed metadata and provider
+failures return HTTP 502. A digest mismatch on an assembled object requires
+a new upload. The storage adapter pins all later reads to the registered
+version and computes SHA-256 from the downloaded bytes.
+
 ## The cheap checksum gate
 
 There are three related but separate identities:
@@ -336,9 +429,15 @@ equivalent objects.
 
 ```mermaid
 erDiagram
+  ARTIFACTS o|--o| ARTIFACT_UPLOADS : completes
   ARTIFACTS ||--o| FINGERPRINT_REFERENCES : binds
   ARTIFACTS ||--o{ OBSERVATIONS : records
   FINGERPRINT_REFERENCES ||--o{ VERIFICATION_REQUESTS : verifies
+  ARTIFACT_UPLOADS {
+    blob id PK
+    blob request
+    blob artifact_id FK
+  }
   ARTIFACTS {
     blob id PK
     blob algorithm
@@ -367,8 +466,9 @@ erDiagram
   }
 ```
 
-The repository enables foreign keys and migrates a fresh database from
-`PRAGMA user_version` 0 to 1 in a single transaction. It rejects unsupported
+The repository enables foreign keys and migrates a fresh database to
+`PRAGMA user_version` 2 in a single transaction. Version 2 adds upload
+requests to existing version 1 catalogs. The repository rejects unsupported
 versions. Existing prototype JSON snapshots require a separate import.
 The schema stores structured values as Codable JSON blobs per row and indexes
 the digest algorithm and raw bytes separately. Registration IDs remain
@@ -439,18 +539,14 @@ The Swift Testing suites cover:
 The [contribution guide](../CONTRIBUTING.md) describes the checks to run
 before submitting a change.
 
-A real integration suite remains necessary once storage and fingerprint
-adapters exist: import equal FASTA bytes twice into a content-addressed store,
-import byte-distinct but structurally equivalent files, use true digests,
-inject corrupted and interrupted downloads, verify both staged receipt and
-fingerprint-file integrity, and exercise dispatcher concurrency with the actual
-engine. The current test doubles are not cryptographic or worker-engine
-implementations.
+The S3 tests cover signed headers, version pinning, streaming SHA-256,
+interrupted transfers, multipart resume, migration and concurrent completion. A future
+integration suite can exercise the fingerprint engine and dispatcher together
+with structurally equivalent FASTA files and deliberately corrupted inputs.
 
 ## Deferred decisions
 
-- Concrete object-storage connector, supported checksums and streaming digest
-  implementation; no new dependency was selected in this module.
+- Automatic cleanup of abandoned uploads and additional digest algorithms.
 - Immutable content-addressed import and object lifecycle management.
 - Fingerprint-reference generation and publication adapter, selected profiles,
   engine protocol, and actual comparison implementation.
