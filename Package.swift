@@ -8,6 +8,7 @@ let package = Package(
     .executable(name: "stemma", targets: ["StemmaServer"])
   ],
   dependencies: [
+    .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.12.1"),
     .package(url: "https://github.com/hummingbird-project/hummingbird.git", from: "2.29.0"),
     .package(url: "https://github.com/apple/pkl-swift.git", from: "0.11.0"),
     .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0"),
@@ -26,6 +27,7 @@ let package = Package(
         .product(name: "Logging", package: "swift-log"),
         .product(name: "PklSwift", package: "pkl-swift"),
         "StructuralFingerprint",
+        .product(name: "GRDB", package: "GRDB.swift"),
       ],
       linkerSettings: [
         .unsafeFlags(["-L", ".build/rust/debug"], .when(configuration: .debug)),
@@ -37,6 +39,7 @@ let package = Package(
       name: "StemmaTests",
       dependencies: [
         "Stemma",
+        .product(name: "GRDB", package: "GRDB.swift"),
         .product(name: "HummingbirdTesting", package: "hummingbird"),
       ]
     ),

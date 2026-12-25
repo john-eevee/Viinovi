@@ -1,5 +1,5 @@
 {
-  "originHash" : "dee44c111e400ee2f52c71e8ce64c18aad61f8f4d8f8472e2d1d8f5665b8bf94",
+  "originHash" : "69dbec1c9f7e50647f1d30d97eee0fbf24193c9767e75cec6694af3171ea4462",
   "pins" : [
     {
       "identity" : "async-http-client",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "d60edb0b2dba4d9f39dce0405e109bd613c3f1e3",
         "version" : "1.37.1"
+      }
+    },
+    {
+      "identity" : "grdb.swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/groue/GRDB.swift.git",
+      "state" : {
+        "revision" : "ba709ef3c4976c5bde0eea7e997d6a7e31ac1c8d",
+        "version" : "7.12.1"
       }
     },
     {

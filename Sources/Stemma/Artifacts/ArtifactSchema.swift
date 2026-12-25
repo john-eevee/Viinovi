@@ -1,0 +1,59 @@
+import GRDB
+
+extension Database {
+  /// Serialize version checks with migration so concurrent openers see a complete schema.
+  func migrate() throws {
+    let version = try Int.fetchOne(self, sql: "PRAGMA user_version")
+    switch version {
+    case 0:
+      try execute(sql: Self.initialSchema)
+      try execute(sql: "PRAGMA user_version = 1")
+    case 1:
+      break
+    default:
+      throw ArtifactCatalogError.unsupportedCatalogVersion(version ?? -1)
+    }
+  }
+
+  private static let initialSchema = """
+    CREATE TABLE artifacts (
+      id BLOB PRIMARY KEY NOT NULL,
+      algorithm BLOB NOT NULL CHECK(length(algorithm) > 0),
+      digest BLOB NOT NULL CHECK(length(digest) > 0),
+      registration BLOB NOT NULL,
+      registered_at BLOB NOT NULL,
+      integrity BLOB NOT NULL
+    );
+    CREATE INDEX artifacts_digest ON artifacts(algorithm, digest);
+    CREATE TABLE fingerprint_references (
+      artifact_id BLOB PRIMARY KEY NOT NULL REFERENCES artifacts(id),
+      reference BLOB NOT NULL
+    );
+    CREATE TRIGGER immutable_reference BEFORE UPDATE ON fingerprint_references
+    BEGIN
+      SELECT RAISE(ABORT, 'Fingerprint references are immutable');
+    END;
+    CREATE TABLE observations (
+      sequence INTEGER PRIMARY KEY,
+      artifact_id BLOB NOT NULL REFERENCES artifacts(id),
+      evidence BLOB NOT NULL
+    );
+    CREATE INDEX observations_artifact ON observations(artifact_id, sequence);
+    CREATE TABLE verification_requests (
+      sequence INTEGER PRIMARY KEY,
+      id BLOB NOT NULL UNIQUE,
+      artifact_id BLOB NOT NULL REFERENCES fingerprint_references(artifact_id),
+      created_at BLOB NOT NULL,
+      claim BLOB,
+      outcome BLOB,
+      finished_at BLOB,
+      CHECK ((outcome IS NULL) = (finished_at IS NULL)),
+      CHECK (finished_at IS NULL OR claim IS NULL)
+    );
+    CREATE INDEX requests_artifact ON verification_requests(artifact_id, sequence);
+    CREATE UNIQUE INDEX one_active_request ON verification_requests(artifact_id)
+      WHERE finished_at IS NULL;
+    CREATE INDEX queued_requests ON verification_requests(sequence)
+      WHERE finished_at IS NULL AND claim IS NULL;
+    """
+}

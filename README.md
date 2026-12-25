@@ -27,7 +27,12 @@ scientifically sound is a separate question.
 ## Running the server
 
 This repository contains the Swift server. It currently serves `GET /health`.
-Experiment execution, storage and verification are still in design.
+Experiment execution and the concrete storage/worker integrations are still in
+design. The local artifact catalog implements registration, integrity checks
+and durable fingerprint verification intents behind injected boundaries.
+See [Artifact Catalog](docs/artifact-catalog.md) for its domain model,
+operation contracts, Mermaid diagrams, recovery behavior and remaining
+integration work.
 
 Install [mise](https://mise.jdx.dev/) and run these commands from the repository root.
 
