@@ -105,25 +105,15 @@ to other Stemma modules and the test target via `@testable import Stemma`.
 | `repository.job(id)` / `repository.jobs(for: id)` | Inspect one attempt or the history of a registration in submission order. |
 | `invalidate(id, reason:)` | Quarantines the registration, preserves the first invalidation reason, revokes active jobs. Does not delete bytes or references. Idempotent. |
 
-The application supplies a writable database path, storage and dispatcher.
-The parent directory must exist. SQLite headers and the library are required
-at build time. On Ubuntu install `libsqlite3-dev`.
+The application provides a writable database path, storage and a dispatcher.
+The parent directory must exist. The [contribution guide](../CONTRIBUTING.md)
+covers build requirements.
 
-```swift
-let repository = try SQLiteArtifactRepository(path: catalogURL.path)
-let catalog = ArtifactCatalog(
-  repository: repository, storage: storage, dispatcher: dispatcher
-)
-let id = try await catalog.register(registration)
-let jobID = try await catalog.verify(id)
-
-// On delivery, the worker adapter passes the submitted envelope to the catalog.
-let result = try await catalog.runFingerprintJob(envelope, using: worker)
-```
-
-Consumers requiring fresh verification should inspect `repository.job(jobID)`
-and require `.matched`. Use `catalog.inspect(id)` for the current integrity
-and evidence. Run CPU-intensive comparisons on a bounded execution resource.
+A verification request returns a job ID. The worker adapter receives the
+submitted envelope and passes it to the catalog for execution. Consumers
+requiring fresh verification should check that this particular job matched.
+Inspection provides the registration’s current integrity and evidence.
+Run CPU-intensive comparisons on a bounded execution resource.
 
 ## The cheap checksum gate
 
@@ -446,15 +436,8 @@ The Swift Testing suites cover:
 - Failed submission replay, altered envelopes, recovery and stale claims.
 - Corrupt files and unsupported schema versions.
 
-Run the repository's normal checks:
-
-```sh
-mise run fmt
-mise run build
-mise run test
-mise run lint
-mise run check
-```
+The [contribution guide](../CONTRIBUTING.md) describes the checks to run
+before submitting a change.
 
 A real integration suite remains necessary once storage and fingerprint
 adapters exist: import equal FASTA bytes twice into a content-addressed store,
