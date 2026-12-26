@@ -63,6 +63,33 @@ struct S3ArtifactStorage: ArtifactStorage {
     return ArtifactStorageMetadata(location: location, checksum: try checksum(response.headers))
   }
 
+  /// A pinned multipart version already passed a full streaming SHA-256 check.
+  /// Its composite provider checksum cannot be compared to the byte digest.
+  func matches(_ blob: ArtifactBlob) async throws -> Bool {
+    do {
+      let headers = try await read(.HEAD, location: blob.location).headers
+      guard let size = headers.first(name: "content-length").flatMap(UInt64.init) else {
+        throw S3Error.invalidMetadata
+      }
+      guard size == blob.byteCount else { return false }
+      return try checksum(headers).map { $0 == blob.digest } ?? true
+    } catch S3Error.missingObject {
+      return false
+    }
+  }
+
+  func deleteRedundant(_ location: ArtifactLocation) async throws {
+    guard location.storage == bucket.absoluteString, location.key.hasPrefix("artifacts/"),
+      case .version(let version) = location.revision, !version.isEmpty, version != "null"
+    else { throw S3Error.invalidLocation }
+    do {
+      _ = try await request(
+        .DELETE, key: location.key, query: [.init(name: "versionId", value: version)])
+    } catch S3Error.missingObject {
+      // A previous deletion may have succeeded before the server restarted.
+    }
+  }
+
   func download(
     _ location: ArtifactLocation, to destination: URL,
     digestAlgorithm: String, checksumAlgorithm: String?

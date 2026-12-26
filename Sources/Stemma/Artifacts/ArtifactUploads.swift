@@ -1,5 +1,7 @@
 import Foundation
 import GRDB
+import Logging
+import ServiceLifecycle
 
 struct ArtifactUpload: Codable, Sendable {
   let sha256: Data
@@ -9,6 +11,8 @@ struct ArtifactUpload: Codable, Sendable {
   var isValid: Bool {
     sha256.count == 32 && byteCount <= MultipartPlan.maximumSize
   }
+
+  var digest: ArtifactDigest { ArtifactDigest(algorithm: "sha256", bytes: sha256) }
 }
 
 struct PendingUpload: Codable, Sendable {
@@ -40,6 +44,9 @@ struct ArtifactUploads: Sendable {
   func begin(_ upload: ArtifactUpload) async throws -> UploadGrant {
     guard upload.isValid else { throw UploadError.invalidRequest }
     let id = ArtifactID()
+    if let candidate = try await reusable(upload), try await repository.reuse(candidate, id: id) {
+      return .reused(ReusedUpload(artifactID: id.rawValue, reused: true))
+    }
     var pending = PendingUpload(storage: storage.bucket.absoluteString, request: upload)
     if upload.byteCount <= MultipartPlan.singlePutLimit {
       let signed = try storage.presign(upload, id: id)
@@ -116,8 +123,22 @@ struct ArtifactUploads: Sendable {
     } else {
       registration = try await storage.confirm(upload.request, id: id)
     }
-    try await repository.publish(registration, id: id)
+    // A competing completion may have published a version during verification.
+    // Check that version outside SQLite, then compare it again under the write lock.
+    while true {
+      let candidate = try await reusable(upload.request)
+      if try await repository.publish(registration, id: id, candidate: candidate) { break }
+    }
     return id
+  }
+
+  private func reusable(_ upload: ArtifactUpload) async throws -> ArtifactRegistration? {
+    guard
+      let candidate = try await repository.canonical(upload, storage: storage.bucket.absoluteString)
+    else { return nil }
+    if try await storage.matches(candidate.blob) { return candidate }
+    try await repository.retire(candidate.blob.location)
+    return nil
   }
 
   func abort(_ id: ArtifactID) async throws {
@@ -126,6 +147,38 @@ struct ArtifactUploads: Sendable {
     else { throw UploadError.invalidState }
     try await storage.abort(id, session: session)
     try await repository.removeAborted(id)
+  }
+}
+
+extension ArtifactUploads: Service {
+  func run() async throws {
+    do {
+      try await cancelWhenGracefulShutdown {
+        while !Task.isCancelled {
+          try await cleanRedundantVersions()
+          try await Task.sleep(for: .seconds(60))
+        }
+      }
+    } catch is CancellationError {
+      return
+    }
+  }
+
+  /// Retry after restart and independently of upload responses. A failure on
+  /// one version must not block the rest of the queue.
+  func cleanRedundantVersions() async throws {
+    let versions = try await repository.redundantVersions(storage: storage.bucket.absoluteString)
+    for location in versions {
+      try Task.checkCancellation()
+      do {
+        try await storage.deleteRedundant(location)
+      } catch {
+        try Task.checkCancellation()
+        Logger(label: "stemma.uploads").warning("Could not delete redundant object \(location.key)")
+        continue
+      }
+      try await repository.finishCleanup(location)
+    }
   }
 }
 
@@ -143,7 +196,7 @@ extension SQLiteArtifactRepository {
     try await queue.read { try pending(id, in: $0) }
   }
 
-  private func pending(_ id: ArtifactID, in database: Database) throws -> PendingUpload? {
+  func pending(_ id: ArtifactID, in database: Database) throws -> PendingUpload? {
     guard
       let row = try Row.fetchOne(
         database, sql: "SELECT request FROM artifact_uploads WHERE id = ?", arguments: [encode(id)]
@@ -177,14 +230,4 @@ extension SQLiteArtifactRepository {
     }
   }
 
-  func publish(_ registration: ArtifactRegistration, id: ArtifactID) async throws {
-    try await queue.write { database in
-      guard try pending(id, in: database) != nil else { return }
-      try insert(registration, id: id, in: database)
-      try database.execute(
-        sql: "UPDATE artifact_uploads SET artifact_id = id, request = NULL WHERE id = ?",
-        arguments: [encode(id)]
-      )
-    }
-  }
 }

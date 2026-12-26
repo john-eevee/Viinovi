@@ -37,14 +37,20 @@ struct SQLiteArtifactRepository: ArtifactRepository {
   ) throws {
     guard registration.isValid else { throw ArtifactCatalogError.invalidRegistration }
     let digest = registration.blob.digest
+    let location = try registration.blob.location.indexKey()
+    guard try !isRedundant(location, in: database) else {
+      throw ArtifactCatalogError.invalidRegistration
+    }
     try database.execute(
       sql: """
-        INSERT INTO artifacts(id, algorithm, digest, registration, registered_at, integrity)
-        VALUES (?, ?, ?, ?, ?, ?)
+        INSERT INTO artifacts (
+          id, algorithm, digest, registration, registered_at, integrity, location
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?)
         """,
       arguments: [
         encode(id), Data(digest.algorithm.utf8), digest.bytes, encode(registration),
-        encode(Date()), encode(ArtifactIntegrity.unverified),
+        encode(Date()), encode(ArtifactIntegrity.unverified), location,
       ]
     )
     if let reference = registration.fingerprint {
@@ -199,6 +205,25 @@ struct SQLiteArtifactRepository: ArtifactRepository {
   }
 
   func quarantine(
+    _ id: ArtifactID, reason: ArtifactInvalidation, at now: Date, in database: Database
+  ) throws {
+    if case .fingerprintMismatch = reason {
+      try invalidateRegistration(id, reason: reason, at: now, in: database)
+      return
+    }
+    let location = try artifact(id, in: database).handle.blob.location
+    try retire(location, in: database)
+    let aliases = try Data.fetchAll(
+      database, sql: "SELECT id FROM artifacts WHERE location = ?", arguments: [location.indexKey()]
+    )
+    for alias in aliases {
+      let target: ArtifactID = try decode(alias)
+      guard try !artifact(target, in: database).integrity.isInvalidated else { continue }
+      try invalidateRegistration(target, reason: reason, at: now, in: database)
+    }
+  }
+
+  private func invalidateRegistration(
     _ id: ArtifactID, reason: ArtifactInvalidation, at now: Date, in database: Database
   ) throws {
     try setIntegrity(.invalidated(reason, timestamp: now), for: id, in: database)

@@ -22,9 +22,9 @@ produces a report. The statistics step takes the cleaned dataset as input.
 The report depends on the statistics. Those connections tell the executor
 which steps must finish before the next one can start.
 
-When cleaning finishes, the executor will send the output to storage. Once
-storage returns a pinned location, the executor will register the artifact
-with the catalog. The run history will connect that artifact to
+When cleaning finishes, the executor will submit the output's SHA-256 and
+size to the catalog. The catalog will register a verified match immediately
+or request a direct upload. The run history will connect that artifact to
 the cleaning step, its input dataset, the script revision, the parameters
 and the execution environment. The statistics step will then receive the
 registered output through its named input.
@@ -39,9 +39,11 @@ a previous computation can be reused.
 The [Artifact Catalog guide](artifact-catalog.md) describes the storage and
 verification services that a workflow can use.
 
-1. [Upload to S3](artifact-catalog.md#direct-s3-uploads). The client sends
-   the bytes directly to storage. Stemma checks the size and SHA-256 and
-   registers the exact object version. Files larger than 5 GiB can resume
+1. [Register an artifact](artifact-catalog.md#start-an-upload). Stemma
+   checks for a verified blob with the same SHA-256 in the configured
+   bucket. Each import gets its own ID. On a miss, the client sends bytes
+   directly to S3 and Stemma verifies the size and SHA-256 before
+   registering the pinned version. Files larger than 5 GiB can resume
    from the parts S3 has already received.
 2. [Generate a reference](artifact-catalog.md#generating-and-verifying-fingerprints).
    The catalog checks the artifact before the worker computes its structural

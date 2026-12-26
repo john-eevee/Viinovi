@@ -40,6 +40,10 @@ struct ArtifactCatalogPersistenceTests {
       INSERT INTO verification_requests
       SELECT sequence, id, artifact_id, created_at, claim, outcome, finished_at FROM newer_requests;
       DROP TABLE newer_requests;
+      DROP TABLE verified_blobs;
+      DROP TABLE redundant_versions;
+      DROP INDEX artifacts_location;
+      ALTER TABLE artifacts DROP COLUMN location;
       PRAGMA user_version = 2;
       """)
     let upgraded = try makeCatalog(path: path)

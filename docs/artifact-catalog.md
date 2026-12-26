@@ -98,7 +98,7 @@ to other Stemma modules and the test target via `@testable import Stemma`.
 | `register(registration)` | Registers an already-published immutable blob, allocates a logical ID and records expected checksum/reference if provided. Starts unverified. No remote write. |
 | `inspect(id)` | Returns the record including invalidation evidence. Works even after invalidation. |
 | `resolve(id)` | Returns the pinned handle; rejects unknown/invalidated IDs. No network or proof of trust. |
-| `checksum(id)` | Reads pinned metadata only. Returns matched, unavailable or mismatched. Confirmed comparable mismatch records evidence and invalidates the registration. No fingerprint job is started. |
+| `checksum(id)` | Reads pinned metadata only. Returns matched, unavailable or mismatched. A confirmed mismatch records evidence and invalidates registrations sharing the pinned version. No fingerprint job is started. |
 | `fetch(id)` | Runs the checksum gate, downloads to private staging, checks actual exact byte digest and size, and optionally verifies the expected provider checksum. Returns a staged file or throws. Does not itself establish structural verification. |
 | `attachFingerprint(reference, to: id)` | Explicit one-time initial reference attachment. Does not mark verified. Rejects incompatible target digest, invalidated artifact and any overwrite. |
 | `generateFingerprint(id, profile:)` | Request one immutable reference for a registered artifact. Generation leaves integrity unverified. |
@@ -108,7 +108,7 @@ to other Stemma modules and the test target via `@testable import Stemma`.
 | `runFingerprintJob(job, using: worker)` | Worker entry point. Claim the exact envelope, check the artifact and generate a reference or compare it with the checked reference. |
 | `repository.lookup(digest:)` | Return all matching logical IDs, including quarantined aliases. |
 | `repository.job(id)` / `repository.jobs(for: id)` | Inspect one attempt or the history of a registration in submission order. |
-| `invalidate(id, reason:)` | Quarantines the registration, preserves the first invalidation reason, revokes active jobs. Does not delete bytes or references. Idempotent. |
+| `invalidate(id, reason:)` | Quarantines the affected registrations, preserves the first invalidation reason and revokes active jobs. Does not delete bytes or references. Idempotent. |
 
 The application provides a writable database path, storage and a dispatcher.
 The parent directory must exist. The [contribution guide](../CONTRIBUTING.md)
@@ -148,8 +148,9 @@ Temporary credentials also require `AWS_SESSION_TOKEN` and may expire sooner
 than the signed URL. The server needs permission to put objects and read
 current and versioned objects under the bucket's `artifacts/` and
 `fingerprints/` prefixes. Multipart uploads also require permission to
-list parts and abort uploads. To clean up cancelled generation jobs, grant
-`s3:DeleteObjectVersion` on the `fingerprints/` prefix.
+list parts and abort uploads. Grant `s3:DeleteObjectVersion` on
+`artifacts/` for redundant uploads and on `fingerprints/` for cancelled
+generation jobs.
 The provider must support Signature V4, conditional writes and versioned
 reads. Single PUTs require whole-object SHA-256 metadata. Browser uploads
 need bucket CORS rules allowing PUT and the returned headers from the
@@ -159,9 +160,27 @@ client's origin.
 
 Send a JSON request to `POST /artifacts/uploads` with `sha256` (base64 of
 the 32 digest bytes for the entire file), `byteCount` and an optional
-`originalName`. Stemma reserves a unique key and returns an `uploadID`.
-Keep this ID to resume after a restart. Stemma stores the expected identity
-and bucket, never the signed URLs or credentials.
+`originalName`. Each import gets a new registration with its own filename,
+fingerprint reference and history.
+
+Stemma looks up the exact SHA-256 in the configured storage namespace.
+For a verified match, it checks the pinned S3 version, byte count and any
+available whole-object SHA-256. A multipart version has already passed a
+full streaming check. Its composite checksum cannot establish byte identity.
+
+- **Reuse.** The response contains `artifactID` and `reused` set to true.
+  Registration is complete. Use the artifact ID directly for fingerprint
+  jobs. There is no PUT URL or further upload step.
+- **New upload.** If the index has no match or the pinned version is
+  missing or damaged, Stemma reserves a unique key and returns an
+  `uploadID`. Keep this ID to resume after a restart. SQLite stores the
+  expected identity and bucket. Signed URLs and credentials stay out of
+  the catalog.
+
+A conflicting size for the same digest returns HTTP 409. Storage failures
+such as an unavailable provider or an unexpected revision return HTTP 502.
+The service assumes a trusted local client with access to the configured
+bucket. A client that knows a digest and size can request reuse.
 
 **Up to 5 GiB**, the response includes a single `url`, `headers` and
 `expiresInSeconds`. Send the raw file with a PUT and every returned header.
@@ -215,6 +234,20 @@ failures return HTTP 502. A digest mismatch on an assembled object requires
 a new upload. The storage adapter pins all later reads to the registered
 version and computes SHA-256 from the downloaded bytes.
 
+### Concurrent imports and cleanup
+
+Two clients can start uploads before either finishes. After verifying the
+bytes, Stemma uses a single SQLite transaction to select the canonical
+version, register the import and mark the upload complete. The unique
+key combines the storage namespace, digest algorithm and raw digest.
+Both registrations resolve to the same pinned version.
+
+When a second upload loses the race, that transaction records its exact
+version for cleanup. The server checks for registrations using the version
+before deleting it. Cleanup runs at startup and every minute, independently
+of the upload response. Failed deletions remain pending for retry. A
+version already removed by an earlier attempt counts as a successful cleanup.
+
 ## The cheap checksum gate
 
 There are three related but separate identities:
@@ -265,8 +298,8 @@ flowchart TD
 ```
 
 Metadata mismatch is evidence that the registered object at the pinned address
-does not satisfy its expected checksum. It quarantines that registration. A
-mismatch in the bytes obtained during an otherwise valid fetch may instead be
+does not satisfy its expected checksum. It quarantines registrations sharing
+that version. A mismatch during an otherwise valid fetch may instead be
 transfer corruption or an adapter failure. The attempt must stop, but the
 remote object is not automatically declared defective. A later retry may
 succeed. A corrupt reference fingerprint file is an evidence/input failure,
@@ -468,12 +501,11 @@ stateDiagram-v2
 | Object revision mismatch or storage unreachable | Operational failure; no engine invocation. | Unchanged |
 | Late outcome after invalidation | Reject as superseded. | Invalidated |
 
-A confirmed mismatch quarantines the logical registration. Independently
-registered logical artifacts/aliases must still use the checksum and byte
-gates when fetched; this module does not yet maintain a global blob-level
-quarantine index. If such an index is added, evidence must remain scoped to
-the exact affected storage revision and expected digest, not all structurally
-equivalent objects.
+A confirmed checksum mismatch or manual quarantine removes the exact
+location from the reuse index, invalidates its registrations and revokes
+their active jobs. A structural mismatch applies only to the registration
+whose reference was checked. A different S3 version with the same digest
+can become eligible after successful upload verification.
 
 ## Persistence and recovery
 
@@ -489,8 +521,21 @@ erDiagram
     blob request
     blob artifact_id FK
   }
+  VERIFIED_BLOBS {
+    text storage PK
+    text algorithm PK
+    blob digest PK
+    integer byte_count
+    blob location UK
+    integer has_checksum
+  }
+  REDUNDANT_VERSIONS {
+    blob location PK
+    text storage
+  }
   ARTIFACTS {
     blob id PK
+    blob location
     blob algorithm
     blob digest
     blob registration
@@ -520,10 +565,13 @@ erDiagram
 ```
 
 The repository enables foreign keys and migrates a fresh database to
-`PRAGMA user_version` 3 in a single transaction. Version 2 adds upload
+`PRAGMA user_version` 4 in a single transaction. Version 2 adds upload
 requests. Version 3 preserves existing verification rows and adds generation
-profiles for jobs that precede reference attachment. The repository rejects
-unsupported versions. Existing prototype JSON snapshots require a separate import.
+profiles for jobs that precede reference attachment. Version 4 indexes
+existing locations and adds the verified blob index and cleanup queue.
+Existing registrations keep their pinned versions. Only uploads verified
+through the new completion path populate the reuse index. The repository
+rejects unsupported versions. Existing prototype JSON snapshots require a separate import.
 The schema stores structured values as Codable JSON blobs per row and indexes
 the digest algorithm and raw bytes separately. Registration IDs remain
 independent for identical content. Only inspection reads the observation
@@ -599,15 +647,20 @@ interrupted transfers, multipart resume, migration and concurrent completion.
 Fingerprint tests cover the real Rust engine, signed publication, recovery
 after publication, immutable references and incompatible profiles.
 
+The deduplication tests import identical FASTA bytes under two names,
+check that the second import skips transfer and verify independent
+fingerprint histories. Reordered records produce the same order-independent
+root and distinct blobs. The tests also cover concurrent imports, cleanup
+after restart, bucket isolation, missing versions and quarantine.
+
 ## Deferred decisions
 
 - Automatic cleanup of abandoned uploads and additional digest algorithms.
-- Immutable content-addressed import and object lifecycle management.
+- Retention and garbage collection of unreferenced blobs.
 - CRAM reference inputs, additional schemas and detailed manifest comparisons.
 - Distributed worker transport and retry policies for operational failures.
 - Trusted cache admission, workflow artifact contracts, provenance and
   experiment-level FailFast integration.
-- Blob-level quarantine across aliases, migration/re-registration and retention.
 
 These are deliberate boundaries, not claims that the whole artifact foundation
 or production worker subsystem is complete.

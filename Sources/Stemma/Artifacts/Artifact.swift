@@ -31,6 +31,13 @@ struct ArtifactLocation: Codable, Hashable, Sendable {
   let key: String
   let revision: Revision
 
+  /// A stable SQLite key across processes, including the exact revision.
+  func indexKey() throws -> Data {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    return try encoder.encode(self)
+  }
+
   var isValid: Bool {
     guard !storage.isEmpty, !key.isEmpty else { return false }
     if case .version(let value) = revision { return !value.isEmpty }

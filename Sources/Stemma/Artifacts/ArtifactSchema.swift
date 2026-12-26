@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 
 extension Database {
@@ -22,13 +23,44 @@ extension Database {
       fallthrough
     case 2:
       try execute(sql: Self.fingerprintMigration)
-      try execute(sql: "PRAGMA user_version = 3")
+      fallthrough
     case 3:
+      try execute(sql: Self.blobMigration)
+      // Index old locations for safety, without assuming their bytes were verified.
+      let decoder = JSONDecoder()
+      for row in try Row.fetchAll(self, sql: "SELECT id, registration FROM artifacts") {
+        let registration = try decoder.decode(ArtifactRegistration.self, from: row["registration"])
+        try execute(
+          sql: "UPDATE artifacts SET location = ? WHERE id = ?",
+          arguments: [registration.blob.location.indexKey(), row["id"] as Data]
+        )
+      }
+      try execute(sql: "PRAGMA user_version = 4")
+    case 4:
       break
     default:
       throw ArtifactCatalogError.unsupportedCatalogVersion(version ?? -1)
     }
   }
+
+  private static let blobMigration = """
+    ALTER TABLE artifacts ADD COLUMN location BLOB;
+    CREATE INDEX artifacts_location ON artifacts(location);
+    CREATE TABLE verified_blobs (
+      storage TEXT NOT NULL,
+      algorithm TEXT NOT NULL,
+      digest BLOB NOT NULL,
+      byte_count INTEGER NOT NULL CHECK(byte_count >= 0),
+      location BLOB NOT NULL UNIQUE,
+      has_checksum INTEGER NOT NULL,
+      PRIMARY KEY(storage, algorithm, digest)
+    );
+    CREATE TABLE redundant_versions (
+      location BLOB PRIMARY KEY NOT NULL,
+      storage TEXT NOT NULL
+    );
+    CREATE INDEX redundant_storage ON redundant_versions(storage);
+    """
 
   private static let initialSchema = """
     CREATE TABLE artifacts (

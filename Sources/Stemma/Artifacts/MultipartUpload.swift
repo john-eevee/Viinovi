@@ -45,12 +45,19 @@ struct SignedPart: Codable, Sendable {
   let expiresInSeconds: Int
 }
 
+struct ReusedUpload: Codable, Sendable {
+  let artifactID: UUID
+  let reused: Bool
+}
+
 enum UploadGrant: Encodable, Sendable {
+  case reused(ReusedUpload)
   case single(SignedUpload)
   case multipart(MultipartGrant)
 
   var uploadID: UUID {
     switch self {
+    case .reused(let result): result.artifactID
     case .single(let grant): grant.uploadID
     case .multipart(let grant): grant.uploadID
     }
@@ -58,6 +65,7 @@ enum UploadGrant: Encodable, Sendable {
 
   func encode(to encoder: Encoder) throws {
     switch self {
+    case .reused(let result): try result.encode(to: encoder)
     case .single(let grant): try grant.encode(to: encoder)
     case .multipart(let grant): try grant.encode(to: encoder)
     }

@@ -151,9 +151,8 @@ struct MultipartUploadTests {
   }
 
   @Test func interruptedVerificationRetriesOnlyPinnedRead() async throws {
-    let data = Data("sample".utf8)
     let input = ArtifactUpload(
-      sha256: Data(SHA256.hash(data: data)), byteCount: 6, originalName: nil)
+      sha256: Data(SHA256.hash(data: Data("sample".utf8))), byteCount: 6, originalName: nil)
     let repository = try SQLiteArtifactRepository(path: ":memory:")
     let id = ArtifactID()
     // A small two-chunk transfer exercises the same verification path as a large upload.
@@ -189,10 +188,8 @@ struct MultipartUploadTests {
     await #expect(throws: ArtifactCatalogError.unknownArtifact(id)) {
       try await repository.inspect(id)
     }
-    let valid = try backend { request in
-      #expect(request.method == .GET && request.url.contains("versionId=pinned"))
-      return validObject()
-    }
+    #expect(try await repository.canonical(input, storage: storage.bucket.absoluteString) == nil)
+    let valid = try backend { try verifiedObject($0) }
     let recovered = ArtifactUploads(storage: valid, repository: repository)
     #expect(try await recovered.complete(id) == id)
     #expect(try await recovered.complete(id) == id)
@@ -200,7 +197,22 @@ struct MultipartUploadTests {
     #expect(record.handle.blob.digest.bytes == input.sha256)
     #expect(record.registration.storageChecksum == nil)
     #expect(record.handle.blob.location.revision == .version("pinned"))
+    let hit = try await recovered.begin(input)
+    #expect(
+      try await repository.inspect(ArtifactID(hit.uploadID)).handle.blob == record.handle.blob)
   }
+}
+
+private func verifiedObject(_ request: HTTPClientRequest) throws -> HTTPClientResponse {
+  #expect(request.url.contains("versionId=pinned"))
+  if request.method == .HEAD {
+    return HTTPClientResponse(headers: [
+      "x-amz-version-id": "pinned", "content-length": "6",
+      "x-amz-checksum-sha256": "composite-2", "x-amz-checksum-type": "COMPOSITE",
+    ])
+  }
+  #expect(request.method == .GET)
+  return validObject()
 }
 
 private func validObject() -> HTTPClientResponse {

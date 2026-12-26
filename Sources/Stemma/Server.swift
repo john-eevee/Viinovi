@@ -50,7 +50,9 @@ func makeApplication(
       configuration: config, environment: environment, execute: execute
     )
     let repository = try SQLiteArtifactRepository(path: config.catalogPath)
-    ArtifactUploads(storage: storage, repository: repository).addRoutes(to: router)
+    let uploads = ArtifactUploads(storage: storage, repository: repository)
+    uploads.addRoutes(to: router)
+    services.append(uploads)
     let dispatcher = LocalFingerprintDispatcher(repository: repository, storage: storage)
     let catalog = ArtifactCatalog(repository: repository, storage: storage, dispatcher: dispatcher)
     catalog.addFingerprintRoutes(to: router)

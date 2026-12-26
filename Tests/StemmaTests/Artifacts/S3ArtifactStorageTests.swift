@@ -37,6 +37,112 @@ private func head(
   ])
 }
 
+@Suite("S3 deduplication")
+struct S3DeduplicationTests {
+  @Test func reuseIsScopedToVerifiedUploadsInOneBucket() async throws {
+    let repository = try SQLiteArtifactRepository(path: ":memory:")
+    let backend = try storage { _ in head() }
+    let uploads = ArtifactUploads(storage: backend, repository: repository)
+    let legacy = try await backend.confirm(upload, id: ArtifactID())
+    _ = try await repository.register(legacy)
+    let id = ArtifactID(try await uploads.begin(upload).uploadID)
+    _ = try await uploads.complete(id)
+    #expect(try await repository.inspect(id).handle.blob != legacy.blob)
+    let other = try storage(pathStyle: false) { _ in throw S3Error.unavailable }
+    let isolated = ArtifactUploads(storage: other, repository: repository)
+    guard case .single = try await isolated.begin(upload) else { throw TestFailure.unavailable }
+    let unavailable = ArtifactUploads(
+      storage: try storage { _ in throw S3Error.unavailable }, repository: repository)
+    await #expect(throws: S3Error.unavailable) { try await unavailable.begin(upload) }
+    let hit = try await uploads.begin(upload)
+    let original = try await repository.inspect(id)
+    #expect(
+      try await repository.inspect(ArtifactID(hit.uploadID)).handle.blob == original.handle.blob)
+  }
+
+  @Test func concurrentImportsRetryCleanupAfterRestart() async throws {
+    let directory = try s3TestDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("catalog.sqlite").path
+    let backend = try storage { request in
+      if request.method == .DELETE { return HTTPClientResponse(status: .serviceUnavailable) }
+      #expect(request.method == .HEAD)
+      return head()
+    }
+    let left = ArtifactUploads(
+      storage: backend, repository: try SQLiteArtifactRepository(path: path))
+    let right = ArtifactUploads(
+      storage: backend, repository: try SQLiteArtifactRepository(path: path))
+    let one = ArtifactID(try await left.begin(upload).uploadID)
+    let two = ArtifactID(try await right.begin(upload).uploadID)
+    async let first = left.complete(one)
+    async let second = right.complete(two)
+    let ids = try await (first, second)
+    #expect(ids.0 == one && ids.1 == two)
+    let record = try await left.repository.inspect(one)
+    #expect(try await right.repository.inspect(two).handle.blob == record.handle.blob)
+    let winner = record.handle.blob.location
+    let loser = winner.key == backend.objectKey(one) ? two : one
+    let redundant = ArtifactLocation(
+      storage: winner.storage, key: backend.objectKey(loser), revision: .version(version))
+    try await left.cleanRedundantVersions()
+    let reopened = try SQLiteArtifactRepository(path: path)
+    #expect(try await reopened.redundantVersions(storage: winner.storage) == [redundant])
+    let retry = ArtifactUploads(
+      storage: try storage { request in
+        #expect(request.method == .DELETE)
+        #expect(request.url.contains("/" + redundant.key + "?versionId=version%2B%2F%3D1"))
+        return HTTPClientResponse(status: .noContent)
+      }, repository: reopened)
+    #expect(try await retry.complete(one) == one)
+    #expect(try await retry.complete(two) == two)
+    try await retry.cleanRedundantVersions()
+    #expect(try await reopened.redundantVersions(storage: winner.storage).isEmpty)
+  }
+
+  @Test func missingOrDamagedVersionsCannotBeReused() async throws {
+    let repository = try SQLiteArtifactRepository(path: ":memory:")
+    let valid = ArtifactUploads(storage: try storage { _ in head() }, repository: repository)
+    let wrongSize = ArtifactUpload(sha256: sha256, byteCount: 7, originalName: nil)
+    for response in ["missing", "size", "digest"] {
+      let id = ArtifactID(try await valid.begin(upload).uploadID)
+      _ = try await valid.complete(id)
+      await #expect(throws: S3Error.uploadMismatch) { try await valid.begin(wrongSize) }
+      let invalid = ArtifactUploads(
+        storage: try storage { request in
+          #expect(request.url.contains("versionId=version%2B%2F%3D1"))
+          switch response {
+          case "missing": return HTTPClientResponse(status: .notFound)
+          case "size": return head(size: "7")
+          default: return head(checksum: Data(repeating: 0, count: 32).base64EncodedString())
+          }
+        }, repository: repository)
+      guard case .single = try await invalid.begin(upload) else {
+        Issue.record("Expected a fresh upload")
+        return
+      }
+      #expect(
+        try await repository.canonical(upload, storage: valid.storage.bucket.absoluteString) == nil)
+    }
+  }
+
+  @Test func quarantineScopesEvidenceToTheAffectedVersion() async throws {
+    let repository = try SQLiteArtifactRepository(path: ":memory:")
+    let uploads = ArtifactUploads(storage: try storage { _ in head() }, repository: repository)
+    let id = ArtifactID(try await uploads.begin(upload).uploadID)
+    _ = try await uploads.complete(id)
+    let alias = ArtifactID(try await uploads.begin(upload).uploadID)
+    try await repository.invalidate(
+      id, reason: .fingerprintMismatch(job: FingerprintJobID(), detail: "different root"))
+    #expect(try await repository.inspect(alias).integrity == .unverified)
+    let third = ArtifactID(try await uploads.begin(upload).uploadID)
+    let mismatch = ChecksumVerification.mismatched(expected: upload.digest, actual: digest(content))
+    _ = try await repository.recordChecksum(mismatch, for: alias, request: nil)
+    #expect(try await repository.inspect(third).integrity.isInvalidated)
+    guard case .single = try await uploads.begin(upload) else { throw TestFailure.unavailable }
+  }
+}
+
 @Suite("S3 artifact storage")
 struct S3ArtifactStorageTests {
   @Test func migratesVersionOneWithoutChangingRegistrations() async throws {
@@ -47,7 +153,15 @@ struct S3ArtifactStorageTests {
     let id = try await initial.register(registration())
     let record = try await initial.inspect(id)
     try await initial.queue.write { database in
-      try database.execute(sql: "DROP TABLE artifact_uploads; PRAGMA user_version = 1")
+      try database.execute(
+        sql: """
+          DROP TABLE artifact_uploads;
+          DROP TABLE verified_blobs;
+          DROP TABLE redundant_versions;
+          DROP INDEX artifacts_location;
+          ALTER TABLE artifacts DROP COLUMN location;
+          PRAGMA user_version = 1;
+          """)
     }
     let migrated = try SQLiteArtifactRepository(path: path)
     #expect(try await migrated.inspect(id) == record)

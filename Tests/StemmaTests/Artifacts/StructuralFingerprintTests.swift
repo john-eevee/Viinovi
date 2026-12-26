@@ -29,7 +29,7 @@ private actor FingerprintBucket {
   func execute(_ request: HTTPClientRequest) async throws -> HTTPClientResponse {
     let url = try #require(URLComponents(string: request.url))
     let key = String(url.path.dropFirst("/research/".count))
-    let revision = key == source.key ? "source" : "reference"
+    let revision = key.hasPrefix("artifacts/") ? "source" : "reference"
     #expect(request.headers.first(name: "authorization")?.hasPrefix("AWS4-HMAC-SHA256") == true)
     if request.method == .PUT {
       #expect(key.hasPrefix("fingerprints/"))
@@ -124,8 +124,74 @@ private func registerJSON(_ repository: SQLiteArtifactRepository) async throws -
   )
 }
 
+private func fastaRoot(
+  _ record: ArtifactRecord, client: some TestClientProtocol, bucket: FingerprintBucket
+) async throws -> Data {
+  let reply = try await client.execute(
+    uri: "/artifacts/\(record.id.rawValue)/fingerprints", method: .post,
+    body: .init(string: #"{"format":"fasta","mode":"order-independent"}"#)
+  )
+  let job = try JSONDecoder().decode(
+    JobResponse.self, from: Data(reply.body.readableBytesView))
+  let result = try await waitForJob(client, id: job.jobID)
+  let reference = try #require(result.reference)
+  let saved = try #require(await bucket.objects[reference.blob.location.key])
+  let file = try JSONDecoder().decode(StructuralFingerprintFile.self, from: saved)
+  #expect(file.artifactDigest == record.handle.blob.digest)
+  return file.rootDigest
+}
+
 @Suite("Structural fingerprint jobs")
 struct StructuralFingerprintTests {
+  @Test func fastaImportsShareOnlyIdenticalBytes() async throws {
+    let directory = try s3TestDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let bucket = FingerprintBucket()
+    let repository = try SQLiteArtifactRepository(
+      path: directory.appendingPathComponent("catalog.sqlite").path)
+    let app = try await makeApplication(
+      environment: s3TestEnvironment(in: directory), execute: bucket.execute)
+    try await app.test(.router) { client in
+      let first = Data(">a\nACGT\n>b\nTT\n".utf8)
+      let reordered = Data(">b\nTT\n>a\nACGT\n".utf8)
+      var records: [ArtifactRecord] = []
+      for (name, bytes) in [("a.fa", first), ("renamed.fa", first), ("b.fa", reordered)] {
+        let input = ArtifactUpload(
+          sha256: Data(SHA256.hash(data: bytes)), byteCount: UInt64(bytes.count), originalName: name
+        )
+        let response = try await client.execute(
+          uri: "/artifacts/uploads", method: .post, body: .init(bytes: JSONEncoder().encode(input)))
+        #expect(response.status == .created)
+        let body = Data(response.body.readableBytesView)
+        let id: UUID
+        if name == "renamed.fa" {
+          let hit = try JSONDecoder().decode(ReusedUpload.self, from: body)
+          #expect(hit.reused)
+          let fields = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+          #expect(fields["url"] == nil)
+          id = hit.artifactID
+        } else {
+          let grant = try JSONDecoder().decode(SignedUpload.self, from: body)
+          id = grant.uploadID
+          await bucket.replace("artifacts/\(id.uuidString.lowercased())", with: bytes)
+        }
+        let completion = try await client.execute(
+          uri: "/artifacts/uploads/\(id)/complete", method: .post)
+        #expect(completion.status == .ok)
+        let record = try await repository.inspect(ArtifactID(id))
+        #expect(record.registration.originalName == name)
+        records.append(record)
+      }
+      #expect(Set(records.map(\.id)).count == 3)
+      #expect(records[0].handle.blob == records[1].handle.blob)
+      #expect(records[0].handle.blob.digest != records[2].handle.blob.digest)
+      #expect(records[0].handle.blob.location != records[2].handle.blob.location)
+      let root = try await fastaRoot(records[0], client: client, bucket: bucket)
+      #expect(try await fastaRoot(records[2], client: client, bucket: bucket) == root)
+      #expect(try await repository.inspect(records[1].id).fingerprint == nil)
+    }
+  }
+
   @Test func generatesAndVerifiesThroughServer() async throws {
     let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
