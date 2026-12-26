@@ -647,11 +647,16 @@ interrupted transfers, multipart resume, migration and concurrent completion.
 Fingerprint tests cover the real Rust engine, signed publication, recovery
 after publication, immutable references and incompatible profiles.
 
-The deduplication tests import identical FASTA bytes under two names,
-check that the second import skips transfer and verify independent
-fingerprint histories. Reordered records produce the same order-independent
-root and distinct blobs. The tests also cover concurrent imports, cleanup
-after restart, bucket isolation, missing versions and quarantine.
+The FASTA acceptance tests import two record orders, restart the server
+and import the original bytes under a new name. The renamed import skips
+transfer and resolves to the original pinned blob. The reordered file has
+its own digest and location. Its root differs in structural mode and
+matches in order-independent mode. The tests verify each registration's
+own reference and fetch the exact bytes through the reopened catalog.
+They use an in-memory S3 fixture, SQLite and the Rust fingerprint engine.
+
+Other deduplication tests cover concurrent imports, cleanup after restart,
+bucket isolation, missing versions and quarantine.
 
 ## Deferred decisions
 
