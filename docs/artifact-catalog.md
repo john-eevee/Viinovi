@@ -34,7 +34,7 @@ The storage connector supplies pinned metadata and streams bytes to disk.
 | Storage checksum | Optional comparable whole-object checksum obtained from the provider. Record the expected value at import if available. |
 | Fingerprint reference | Immutable fingerprint-file blob, target artifact digest, and profile (format, algorithm and schema version). |
 | Staged artifact | Temporary, checked local file obtained by fetching a pinned object. Its caller owns cleanup. |
-| Fingerprint job | Durable intent to compare one registered artifact with its saved reference. Contains both immutable identities. |
+| Fingerprint job | Durable request to generate a reference or verify against one. Each job identifies the pinned artifact and the chosen profile or reference. |
 | Artifact integrity | Unverified, verified by a recorded job, or invalidated with evidence. |
 
 Byte identity and structural identity must remain distinct. Two differently
@@ -65,11 +65,11 @@ flowchart TD
 
 | Component | Responsibility |
 | --- | --- |
-| Catalog | Resolve pinned inputs, apply checksum and transfer checks, request verification, interpret comparison results |
+| Catalog | Resolve pinned inputs, apply checksum and transfer checks, request generation or verification, interpret comparison results |
 | Repository | Store records and evidence, enforce one-time reference binding, serialize claims and commit verdicts |
 | Storage | Read metadata, stream the specified revision and compute actual-byte receipts |
 | Dispatcher | Submit envelopes, handle duplicate delivery and replay committed requests |
-| Worker | Compare checked files using the supplied profile and report a match, mismatch or inconclusive result |
+| Worker | Generate or compare structural roots using the supplied profile |
 
 ### Sources
 
@@ -77,6 +77,9 @@ flowchart TD
 - `ArtifactCatalog.swift` coordinates storage, dispatch and verification.
 - `ArtifactStorage.swift` defines the storage and staging contracts.
 - `FingerprintJob.swift` defines the dispatcher, worker and job envelope.
+- `StructuralFingerprintWorker.swift` runs the Rust engine and handles the
+  reference format. `LocalFingerprintDispatcher.swift` runs committed jobs.
+- `FingerprintRoutes.swift` provides the HTTP endpoints.
 - `ArtifactRepository.swift` defines persistence and claim operations.
 - `SQLiteArtifactRepository.swift` and `SQLiteVerification.swift` implement
   the repository using GRDB.swift. `ArtifactSchema.swift` defines the
@@ -98,9 +101,11 @@ to other Stemma modules and the test target via `@testable import Stemma`.
 | `checksum(id)` | Reads pinned metadata only. Returns matched, unavailable or mismatched. Confirmed comparable mismatch records evidence and invalidates the registration. No fingerprint job is started. |
 | `fetch(id)` | Runs the checksum gate, downloads to private staging, checks actual exact byte digest and size, and optionally verifies the expected provider checksum. Returns a staged file or throws. Does not itself establish structural verification. |
 | `attachFingerprint(reference, to: id)` | Explicit one-time initial reference attachment. Does not mark verified. Rejects incompatible target digest, invalidated artifact and any overwrite. |
+| `generateFingerprint(id, profile:)` | Request one immutable reference for a registered artifact. Generation leaves integrity unverified. |
 | `fingerprint(id)` | Require a reference, check metadata, persist the evidence and request together, then submit the newly created envelope. Concurrent requests share the active job ID. |
 | `verify(id)` | Same operation as `fingerprint(id)`. Returns a job ID. |
-| `runFingerprintJob(job, using: worker)` | Worker entry point. Claim the exact envelope, stage and check both inputs, compare and commit the result. |
+| `cancelFingerprintJob(id)` | Cancel a queued or running job and revoke any active claim. |
+| `runFingerprintJob(job, using: worker)` | Worker entry point. Claim the exact envelope, check the artifact and generate a reference or compare it with the checked reference. |
 | `repository.lookup(digest:)` | Return all matching logical IDs, including quarantined aliases. |
 | `repository.job(id)` / `repository.jobs(for: id)` | Inspect one attempt or the history of a registration in submission order. |
 | `invalidate(id, reason:)` | Quarantines the registration, preserves the first invalidation reason, revokes active jobs. Does not delete bytes or references. Idempotent. |
@@ -141,8 +146,10 @@ local development.
 Supply `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` in the server environment.
 Temporary credentials also require `AWS_SESSION_TOKEN` and may expire sooner
 than the signed URL. The server needs permission to put objects and read
-current and versioned objects under the bucket's `artifacts/` prefix. For
-multipart uploads it also needs permission to list parts and abort uploads.
+current and versioned objects under the bucket's `artifacts/` and
+`fingerprints/` prefixes. Multipart uploads also require permission to
+list parts and abort uploads. To clean up cancelled generation jobs, grant
+`s3:DeleteObjectVersion` on the `fingerprints/` prefix.
 The provider must support Signature V4, conditional writes and versioned
 reads. Single PUTs require whole-object SHA-256 metadata. Browser uploads
 need bucket CORS rules allowing PUT and the returned headers from the
@@ -280,32 +287,75 @@ actual regular-file status and file size. It delegates cryptographic digesting
 to this trusted connector; a connector that lies about actual digests violates
 the trust boundary.
 
-## Reference fingerprint lifecycle
+## Generating and verifying fingerprints
 
-The catalog never establishes a reference as a side effect of verification.
+When S3 storage is configured, the server exposes these endpoints for
+registered artifacts. Both requests return HTTP 202 and a `jobID` after the
+catalog commits the request. Query the job for the outcome.
 
-A future ingestion/initial fingerprint worker can create a reference by:
+| Endpoint | Purpose |
+| --- | --- |
+| `POST /artifacts/{id}/fingerprints` | Generate the first reference. Supply a JSON body with `format` and optional `mode`. |
+| `POST /artifacts/{id}/verify` | Recompute the root using the saved profile. The request needs no body. |
+| `GET /fingerprint-jobs/{id}` | Read the operation, profile, status and any failure details. A generated job also returns the reference and its pinned S3 location. |
+| `DELETE /fingerprint-jobs/{id}` | Cancel a queued or running job. The job remains available for inspection with status `cancelled`. |
 
-1. Importing or computing a new immutable blob and calculating its exact content
-   digest, size and optional storage checksum.
-2. Publishing that blob through the storage connector and registering it.
-3. Computing the initial structural fingerprint using the selected format,
-   algorithm and schema version. Persist the fingerprint as a separate
-   immutable object and compute its own exact byte digest and size.
-4. Registering the reference at initial registration, or submitting it once
-   through `attachFingerprint`. A reference must identify the registered
-   artifact's exact byte digest. It starts unverified.
-5. Running an independent verification if a verified state is needed.
+Unknown IDs return HTTP 404. An unsupported generation profile returns HTTP
+400. A missing or existing reference, conflicting active generation,
+invalidation or checksum mismatch returns HTTP 409. Repeating a pending
+request with the same profile returns the active job ID.
 
-A subsequent verification can never replace the existing reference, even if a
-new worker version produces a different fingerprint. Unsupported schema or
-algorithm must yield an inconclusive result or an operational error, not a
-mismatch. Architecture changes requiring a new reference are explicit new
-registrations or future migration/lineage operations, not silent overwrites.
+### Cancelling a job
 
-The catalog's fingerprint worker interface is verification-only; reference
-generation, upload and format-aware comparison implementation belong to the
-already developed fingerprint engine and its future adapter.
+Cancellation returns HTTP 204 once Stemma commits the cancellation and
+signals the dispatcher. Repeating the request for a cancelled job also
+returns 204. If another terminal outcome committed first, the server returns
+409 and preserves that outcome. An unknown job returns 404.
+
+A queued job leaves the runnable queue immediately. For a running job, the
+repository clears the claim in the same transaction that records cancellation.
+The dispatcher cancels the task, which interrupts S3 transfers and signals
+the Rust cancellation token during computation. A late result cannot attach a
+reference, change integrity or requeue the job. A new request can start
+with a new job ID.
+
+The worker may still be releasing resources when the response arrives. If
+a cancelled generation reached S3, the dispatcher attempts to remove its
+unattached reference version. Cleanup is best effort. A failed deletion
+can leave an unreferenced object under `fingerprints/`.
+
+### Comparison profiles
+
+Schema 1 uses the Rust engine's 32-byte BLAKE3 structural root. The profile
+stores the mode in its `algorithm` field. The default `structural` mode
+preserves the format's ordering rules. For FASTA and FASTQ,
+`order-independent` ignores record order. FASTA also supports
+`sequence-multiset` and FASTQ supports `read-multiset`.
+
+Supported formats are FASTA, FASTQ, JSON, JSON Lines, CSV, TSV, TOML, BED,
+GFF3, GTF, VCF, BCF, NPY, NPZ, YAML, XML, GraphML, Newick, Matrix Market,
+SQLite, TAR, ZIP, Arrow, Parquet, HDF5, NetCDF, SAM, BAM, CRAM, GenBank and EMBL.
+Use lowercase identifiers with hyphens for `json-lines` and `matrix-market`.
+CRAM files that require an external reference FASTA fail as unsupported
+inputs because this profile cannot supply that reference.
+[Issue #1](https://github.com/john-eevee/Stemma/issues/1) tracks API support
+for registering and reusing the required FASTA.
+
+### Reference lifecycle
+
+Generation and verification both run the metadata gate and stage the pinned
+artifact. The catalog checks the downloaded bytes before invoking the worker.
+Generation publishes a small JSON file containing the profile, source digest
+and structural root to `fingerprints/{jobID}.json` in S3. A conditional PUT
+protects the key. A retry after a lost response can reuse the published
+version only if the file's SHA-256 and size match.
+
+The repository attaches the reference and records the `generated` outcome
+in one transaction. Integrity remains unverified. Verification stages the
+saved version of the reference, checks its byte identity and validates its
+binding to the original artifact. Only a compatible root mismatch invalidates
+the registration. A malformed reference fails the job. An incompatible
+profile gives an inconclusive result. Verification never replaces a reference.
 
 ## Verification sequence
 
@@ -355,18 +405,15 @@ sequenceDiagram
 ```
 
 Each envelope carries the job ID, pinned artifact handle, expected provider
-checksum, immutable reference and creation time. The submission carries
-identities rather than local staging paths. The worker adapter stages the
-inputs through the catalog before invoking the comparison engine.
+checksum, creation time and either a generation profile or a verification
+reference. The catalog stages local files only while the worker runs.
 
-SQLite commits the request before dispatch. Only the creating caller submits
-it. A submission error reaches that caller and leaves the request available
-for replay. A subsequent verification can return the existing ID while
-delivery is pending. The dispatcher must call `replayQueued(from:)` at startup
-and after failed handoffs. This also covers a crash between commit and submit.
-A replay can deliver an already submitted envelope, so the transport should
-deduplicate by job ID. The repository accepts only one claim for a queued
-request, even if two workers receive the same envelope.
+SQLite commits the request before the local dispatcher signals its consumer.
+The consumer reads one queued job at a time in submission order. A bounded
+notification stream coalesces wakeups. The dispatcher starts by draining
+SQLite, so a crash between commit and notification cannot lose a request.
+The Rust engine runs on one dedicated thread, with cancellation propagated
+to the native token.
 
 Every claim gets a fresh token. The repository checks the token and immutable
 inputs after staging and in the same transaction as the verdict. Invalidation
@@ -396,14 +443,16 @@ stateDiagram-v2
 stateDiagram-v2
   [*] --> Queued: Checksum gate passed or unavailable
   Queued --> Running: Claim
+  Queued --> Cancelled: Cancellation
   Queued --> Superseded: Invalidation
+  Running --> Generated: Reference published and attached
   Running --> Matched: Worker matches
   Running --> Mismatched: Worker disagrees
   Running --> Inconclusive: Unsupported comparison
   Running --> Failed: Storage or worker failure
   Running --> Cancelled: Cancellation
   Running --> Superseded: Invalidation
-  Running --> Queued: Explicit recovery of interrupted claim
+  Running --> Queued: Shutdown or interrupted claim recovery
 ```
 
 | Situation | Operation result | Integrity |
@@ -412,6 +461,7 @@ stateDiagram-v2
 | Checksum missing/incomparable | Record unavailable; allow exact-byte transfer check. | Unchanged |
 | Transfer digest or size mismatch | Fail; do not invoke engine; investigate/retry. | Unchanged |
 | Reference missing/corrupt | Fail; never treat as a comparison difference. | Unchanged |
+| Reference generated | Attach immutable reference and record outcome. | Unverified |
 | Actual fingerprint matches | Persist matched job. | Verified |
 | Actual fingerprint differs | Persist mismatch job and evidence atomically. | Invalidated |
 | Worker error, cancel or profile incompatibility | Failed, cancelled or inconclusive job. | Unchanged |
@@ -432,7 +482,8 @@ erDiagram
   ARTIFACTS o|--o| ARTIFACT_UPLOADS : completes
   ARTIFACTS ||--o| FINGERPRINT_REFERENCES : binds
   ARTIFACTS ||--o{ OBSERVATIONS : records
-  FINGERPRINT_REFERENCES ||--o{ VERIFICATION_REQUESTS : verifies
+  ARTIFACTS ||--o{ VERIFICATION_REQUESTS : requests
+  FINGERPRINT_REFERENCES o|--o{ VERIFICATION_REQUESTS : verifies
   ARTIFACT_UPLOADS {
     blob id PK
     blob request
@@ -459,6 +510,8 @@ erDiagram
     integer sequence PK
     blob id UK
     blob artifact_id FK
+    blob reference_id FK
+    blob generation_profile
     blob created_at
     blob claim
     blob outcome
@@ -467,9 +520,10 @@ erDiagram
 ```
 
 The repository enables foreign keys and migrates a fresh database to
-`PRAGMA user_version` 2 in a single transaction. Version 2 adds upload
-requests to existing version 1 catalogs. The repository rejects unsupported
-versions. Existing prototype JSON snapshots require a separate import.
+`PRAGMA user_version` 3 in a single transaction. Version 2 adds upload
+requests. Version 3 preserves existing verification rows and adds generation
+profiles for jobs that precede reference attachment. The repository rejects
+unsupported versions. Existing prototype JSON snapshots require a separate import.
 The schema stores structured values as Codable JSON blobs per row and indexes
 the digest algorithm and raw bytes separately. Registration IDs remain
 independent for identical content. Only inspection reads the observation
@@ -487,11 +541,12 @@ starts write transactions with `BEGIN IMMEDIATE` to serialize competing
 connections. Invariant checks and mutations run in the same transaction.
 Storage, dispatcher and engine calls occur outside transactions.
 
-Opening the database preserves running claims because a second connection
-can coexist with live workers. After confirming a worker has stopped, the
-dispatcher can obtain its claim with `runningClaim(for:)`, call
-`requeueInterrupted(_:)` and replay queued requests. Recovery checks the
-old token so a delayed recovery cannot revoke a newer claim.
+Opening the database preserves running claims. The local dispatcher acquires
+an exclusive advisory lock beside the catalog before recovering interrupted
+claims. A second dispatcher cannot take over a live worker's jobs. Graceful
+shutdown cancels in-flight computation and returns the request to the queue.
+After a crash the next owner can resume it. The token check prevents stale
+workers from attaching a reference or committing a verdict.
 
 Temporary files are in per-fetch directories with restricted POSIX permissions.
 The worker path discards both files on completion or failure. Cleanup is best
@@ -540,18 +595,16 @@ The [contribution guide](../CONTRIBUTING.md) describes the checks to run
 before submitting a change.
 
 The S3 tests cover signed headers, version pinning, streaming SHA-256,
-interrupted transfers, multipart resume, migration and concurrent completion. A future
-integration suite can exercise the fingerprint engine and dispatcher together
-with structurally equivalent FASTA files and deliberately corrupted inputs.
+interrupted transfers, multipart resume, migration and concurrent completion.
+Fingerprint tests cover the real Rust engine, signed publication, recovery
+after publication, immutable references and incompatible profiles.
 
 ## Deferred decisions
 
 - Automatic cleanup of abandoned uploads and additional digest algorithms.
 - Immutable content-addressed import and object lifecycle management.
-- Fingerprint-reference generation and publication adapter, selected profiles,
-  engine protocol, and actual comparison implementation.
-- Persistent worker transport, lease/retry/backoff policy, worker cancellation,
-  queue capacity and automated recovery of abandoned claims.
+- CRAM reference inputs, additional schemas and detailed manifest comparisons.
+- Distributed worker transport and retry policies for operational failures.
 - Trusted cache admission, workflow artifact contracts, provenance and
   experiment-level FailFast integration.
 - Blob-level quarantine across aliases, migration/re-registration and retention.

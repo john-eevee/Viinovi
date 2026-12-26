@@ -105,7 +105,7 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
-  private func usable(_ id: ArtifactID, in database: Database) throws -> ArtifactRecord {
+  func usable(_ id: ArtifactID, in database: Database) throws -> ArtifactRecord {
     let record = try artifact(id, in: database)
     guard !record.integrity.isInvalidated else { throw ArtifactCatalogError.invalidated(id) }
     return record
@@ -114,15 +114,32 @@ struct SQLiteArtifactRepository: ArtifactRepository {
   func attachFingerprint(_ reference: FingerprintReference, to id: ArtifactID) async throws {
     try await queue.write { database in
       let record = try usable(id, in: database)
-      guard record.fingerprint == nil else {
-        throw ArtifactCatalogError.referenceAlreadyAttached(id)
+      if try Bool.fetchOne(
+        database,
+        sql: """
+          SELECT EXISTS(SELECT 1 FROM verification_requests
+          WHERE artifact_id = ? AND finished_at IS NULL)
+          """,
+        arguments: [encode(id)]
+      ) == true {
+        throw ArtifactCatalogError.generationInProgress(id)
       }
-      guard reference.isValid, reference.artifactDigest == record.registration.blob.digest else {
-        throw ArtifactCatalogError.invalidReference
-      }
-      try insertReference(reference, for: id, in: database)
-      try observe(.referenceAttached(timestamp: Date()), for: id, in: database)
+      try attach(reference, to: record, in: database)
     }
+  }
+
+  func attach(
+    _ reference: FingerprintReference, to record: ArtifactRecord, in database: Database
+  ) throws {
+    let id = record.id
+    guard record.fingerprint == nil else {
+      throw ArtifactCatalogError.referenceAlreadyAttached(id)
+    }
+    guard reference.isValid, reference.artifactDigest == record.registration.blob.digest else {
+      throw ArtifactCatalogError.invalidReference
+    }
+    try insertReference(reference, for: id, in: database)
+    try observe(.referenceAttached(timestamp: Date()), for: id, in: database)
   }
 
   private func insertReference(
@@ -150,8 +167,8 @@ struct SQLiteArtifactRepository: ArtifactRepository {
   }
 
   func recordChecksum(
-    _ result: ChecksumVerification, for id: ArtifactID, requestingVerification: Bool
-  ) async throws -> VerificationRequest? {
+    _ result: ChecksumVerification, for id: ArtifactID, request: FingerprintRequest?
+  ) async throws -> FingerprintSubmission? {
     try await queue.write { database in
       let record = try usable(id, in: database)
       let now = Date()
@@ -161,8 +178,8 @@ struct SQLiteArtifactRepository: ArtifactRepository {
           id, reason: .checksumMismatch(expected: expected, actual: actual), at: now, in: database)
         return nil
       }
-      guard requestingVerification else { return nil }
-      return try requestVerification(record, at: now, in: database)
+      guard let request else { return nil }
+      return try requestFingerprint(request, for: record, at: now, in: database)
     }
   }
 

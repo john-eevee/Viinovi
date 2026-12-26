@@ -147,6 +147,8 @@ struct ArtifactHandle: Codable, Equatable, Sendable {
 enum ArtifactCatalogError: Error, Equatable, Sendable {
   case invalidRegistration
   case invalidReference
+  case unsupportedProfile
+  case generationInProgress(ArtifactID)
   case unknownArtifact(ArtifactID)
   case invalidated(ArtifactID)
   case missingReference(ArtifactID)
@@ -157,6 +159,7 @@ enum ArtifactCatalogError: Error, Equatable, Sendable {
   case transferMismatch
   case referenceTransferMismatch
   case unknownJob(FingerprintJobID)
+  case jobAlreadyFinished(FingerprintJobID)
   case jobNotQueued(FingerprintJobID)
   case jobSuperseded(FingerprintJobID)
   case unsupportedCatalogVersion(Int)

@@ -36,7 +36,7 @@ struct ArtifactCatalog: Sendable {
 
   private func checkMetadata(_ record: ArtifactRecord) async throws -> ChecksumVerification {
     let result = try await metadataChecksum(for: record)
-    _ = try await repository.recordChecksum(result, for: record.id, requestingVerification: false)
+    _ = try await repository.recordChecksum(result, for: record.id, request: nil)
     return result
   }
 
@@ -80,19 +80,32 @@ struct ArtifactCatalog: Sendable {
     }
   }
 
-  /// Persist the gate evidence and request together before handing off the immutable
-  /// envelope. A failed handoff leaves a replayable request with the same identity.
+  /// Generate the first reference explicitly. A verification never creates or
+  /// replaces a reference, and generation alone cannot establish verified trust.
+  func generateFingerprint(
+    _ id: ArtifactID, profile: FingerprintProfile
+  ) async throws -> FingerprintJobID {
+    guard profile.isValid else { throw ArtifactCatalogError.unsupportedProfile }
+    let record = try await usableArtifact(id)
+    guard record.fingerprint == nil else { throw ArtifactCatalogError.referenceAlreadyAttached(id) }
+    return try await submit(.generate(profile), for: record)
+  }
+
   func fingerprint(_ id: ArtifactID) async throws -> FingerprintJobID {
     let record = try await usableArtifact(id)
     guard record.fingerprint != nil else { throw ArtifactCatalogError.missingReference(id) }
+    return try await submit(.verify, for: record)
+  }
+
+  private func submit(
+    _ operation: FingerprintRequest, for record: ArtifactRecord
+  ) async throws -> FingerprintJobID {
     let result = try await metadataChecksum(for: record)
     guard
       let request = try await repository.recordChecksum(
-        result, for: id, requestingVerification: true
+        result, for: record.id, request: operation
       )
-    else {
-      throw ArtifactCatalogError.checksumMismatch(id)
-    }
+    else { throw ArtifactCatalogError.checksumMismatch(record.id) }
     switch request {
     case .existing(let id):
       return id
@@ -106,21 +119,32 @@ struct ArtifactCatalog: Sendable {
     try await fingerprint(id)
   }
 
+  /// The durable transition wins or loses atomically against a worker's verdict.
+  /// Only signal the worker after the transaction has committed.
+  func cancelFingerprintJob(_ id: FingerprintJobID) async throws {
+    try await repository.cancel(id)
+    await dispatcher.cancel(id)
+  }
+
   /// Worker entry point. Redelivery must claim the exact envelope before any I/O.
   func runFingerprintJob(
-    _ job: FingerprintJob, using worker: any FingerprintWorker
+    _ job: FingerprintJob, using worker: any FingerprintWorker, requeueOnShutdown: Bool = false
   ) async throws -> FingerprintJob {
     let claim = try await repository.claim(job)
     let status: FingerprintJobStatus
     do {
-      let comparison = try await compare(claim, using: worker)
+      status = try await execute(claim, using: worker)
       try Task.checkCancellation()
-      switch comparison {
-      case .matched: status = .matched
-      case .mismatched(let detail): status = .mismatched(detail: detail)
-      case .inconclusive(let reason): status = .inconclusive(reason: reason)
-      }
     } catch {
+      if requeueOnShutdown && Task.isCancelled {
+        // The service is stopping. Preserve the durable request for the next run.
+        do {
+          try await Task { try await repository.requeueInterrupted(claim) }.value
+        } catch ArtifactCatalogError.jobSuperseded {
+          // Invalidation won the race.
+        }
+        throw CancellationError()
+      }
       let failure: FingerprintJobStatus =
         error is CancellationError ? .cancelled : .failed(reason: String(describing: error))
       do {
@@ -198,25 +222,50 @@ struct ArtifactCatalog: Sendable {
     return record
   }
 
-  private func compare(
+  private func execute(
     _ claim: FingerprintClaim, using worker: any FingerprintWorker
-  ) async throws -> FingerprintComparison {
+  ) async throws -> FingerprintJobStatus {
     let job = claim.job
     let artifact = try await fetch(job.artifact.id)
     defer { discardTemporary(artifact) }
     try await repository.requireCurrent(claim)
+    switch job.operation {
+    case .generate(let profile):
+      guard let generator = worker as? any FingerprintGenerator else {
+        throw ArtifactCatalogError.unsupportedProfile
+      }
+      let reference = try await generator.generate(
+        artifact: artifact.fileURL, digest: job.artifact.blob.digest, profile: profile, job: job.id
+      )
+      guard reference.isValid, reference.profile == profile,
+        reference.artifactDigest == job.artifact.blob.digest
+      else { throw ArtifactCatalogError.invalidReference }
+      return .generated(reference)
+    case .verify(let expected):
+      return try await compare(artifact, expected: expected, claim: claim, using: worker)
+    }
+  }
+
+  private func compare(
+    _ artifact: StagedArtifact, expected: FingerprintReference, claim: FingerprintClaim,
+    using worker: any FingerprintWorker
+  ) async throws -> FingerprintJobStatus {
     let reference: StagedArtifact
     do {
-      reference = try await stage(job.reference.blob, storageChecksum: nil)
+      reference = try await stage(expected.blob, storageChecksum: nil)
     } catch ArtifactCatalogError.transferMismatch {
       throw ArtifactCatalogError.referenceTransferMismatch
     }
     defer { discardTemporary(reference) }
     try await repository.requireCurrent(claim)
     try Task.checkCancellation()
-    return try await worker.compare(
-      artifact: artifact.fileURL, against: reference.fileURL, profile: job.reference.profile
+    let comparison = try await worker.compare(
+      artifact: artifact.fileURL, against: reference.fileURL, expected: expected
     )
+    switch comparison {
+    case .matched: return .matched
+    case .mismatched(let detail): return .mismatched(detail: detail)
+    case .inconclusive(let reason): return .inconclusive(reason: reason)
+    }
   }
-
 }

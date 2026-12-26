@@ -176,7 +176,14 @@ struct S3ArtifactStorage: ArtifactStorage {
     if method == .HEAD { headers.add(name: "x-amz-checksum-mode", value: "ENABLED") }
     if let body {
       request.body = .bytes(body)
-      headers.add(name: "content-type", value: "application/xml")
+      if method == .PUT {
+        headers.add(name: "content-type", value: "application/json")
+        headers.add(name: "x-amz-sdk-checksum-algorithm", value: "SHA256")
+        headers.add(
+          name: "x-amz-checksum-sha256", value: Data(SHA256.hash(data: body)).base64EncodedString())
+      } else {
+        headers.add(name: "content-type", value: "application/xml")
+      }
       headers.add(name: "if-none-match", value: "*")
     }
     request.headers = signer.signHeaders(
@@ -196,5 +203,50 @@ struct S3ArtifactStorage: ArtifactStorage {
     case .conflict, .preconditionFailed: throw S3Error.uploadMismatch
     default: throw S3Error.unavailable
     }
+  }
+}
+
+extension S3ArtifactStorage: FingerprintPublisher {
+  private func fingerprintKey(_ job: FingerprintJobID) -> String {
+    "fingerprints/\(job.rawValue.uuidString.lowercased()).json"
+  }
+
+  /// A cancelled generation may have reached S3 before the PUT was interrupted.
+  /// Only its job-specific key is eligible, and only the observed version is removed.
+  func discardFingerprint(job: FingerprintJobID) async throws {
+    let key = fingerprintKey(job)
+    do {
+      let headers = try await request(.HEAD, key: key).headers
+      let pinned = try location(key: key, headers: headers)
+      guard case .version(let version) = pinned.revision else { throw S3Error.missingVersion }
+      _ = try await request(.DELETE, key: key, query: [.init(name: "versionId", value: version)])
+    } catch S3Error.missingObject {
+      return
+    }
+  }
+
+  /// A retry after a lost PUT response may reuse only the identical reference.
+  /// The conditional write also prevents a stale worker from overwriting it.
+  func publishFingerprint(_ bytes: Data, job: FingerprintJobID) async throws -> ArtifactBlob {
+    let key = fingerprintKey(job)
+    let digest = ArtifactDigest(algorithm: "sha256", bytes: Data(SHA256.hash(data: bytes)))
+    let pinned: ArtifactLocation
+    do {
+      let response = try await request(.PUT, key: key, body: bytes)
+      let written = try location(key: key, headers: response.headers)
+      var observed = try checksum(response.headers)
+      if observed == nil {
+        observed = try await metadata(for: written).checksum
+      }
+      guard observed == digest else { throw S3Error.invalidMetadata }
+      pinned = written
+    } catch S3Error.uploadMismatch {
+      let headers = try await request(.HEAD, key: key).headers
+      pinned = try location(key: key, headers: headers)
+      guard try checksum(headers) == digest,
+        headers.first(name: "content-length").flatMap(UInt64.init) == UInt64(bytes.count)
+      else { throw S3Error.uploadMismatch }
+    }
+    return ArtifactBlob(location: pinned, digest: digest, byteCount: UInt64(bytes.count))
   }
 }

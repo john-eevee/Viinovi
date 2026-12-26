@@ -2,28 +2,50 @@ import Foundation
 import GRDB
 
 extension SQLiteArtifactRepository {
-  /// Request rows reference immutable inputs. The job envelope is reconstructed on
-  /// delivery, so later integrity changes cannot alter a worker's comparison target.
-  func requestVerification(
-    _ record: ArtifactRecord, at now: Date, in database: Database
-  ) throws -> VerificationRequest {
-    guard let reference = record.fingerprint else {
-      throw ArtifactCatalogError.missingReference(record.id)
+  func requestFingerprint(
+    _ request: FingerprintRequest, for record: ArtifactRecord, at now: Date, in database: Database
+  ) throws -> FingerprintSubmission {
+    let operation: FingerprintOperation
+    switch request {
+    case .generate(let profile):
+      guard record.fingerprint == nil else {
+        throw ArtifactCatalogError.referenceAlreadyAttached(record.id)
+      }
+      operation = .generate(profile)
+    case .verify:
+      guard let reference = record.fingerprint else {
+        throw ArtifactCatalogError.missingReference(record.id)
+      }
+      operation = .verify(reference)
     }
     if let existing = try Data.fetchOne(
       database,
       sql: "SELECT id FROM verification_requests WHERE artifact_id = ? AND finished_at IS NULL",
       arguments: [encode(record.id)]
     ) {
-      return .existing(try decode(existing))
+      let id: FingerprintJobID = try decode(existing)
+      guard try jobRequest(id, in: database).job.operation == operation else {
+        throw ArtifactCatalogError.generationInProgress(record.id)
+      }
+      return .existing(id)
     }
     let job = FingerprintJob(
-      id: FingerprintJobID(), artifact: record.handle, reference: reference,
+      id: FingerprintJobID(), artifact: record.handle, operation: operation,
       storageChecksum: record.registration.storageChecksum, createdAt: now
     )
+    let artifactID = try encode(record.id)
+    let profile: Data?
+    if case .generate(let value) = operation { profile = try encode(value) } else { profile = nil }
     try database.execute(
-      sql: "INSERT INTO verification_requests(id, artifact_id, created_at) VALUES (?, ?, ?)",
-      arguments: [encode(job.id), encode(record.id), encode(now)]
+      sql: """
+        INSERT INTO verification_requests(
+          id, artifact_id, reference_id, generation_profile, created_at
+        )
+        VALUES (?, ?, ?, ?, ?)
+        """,
+      arguments: [
+        encode(job.id), artifactID, profile == nil ? artifactID : nil, profile, encode(now),
+      ]
     )
     return .created(job)
   }
@@ -35,10 +57,17 @@ extension SQLiteArtifactRepository {
 
   private func readRequest(_ row: Row) throws -> Request {
     let record = try artifact(decode(row["artifact_id"]), from: row)
-    guard let reference = record.fingerprint else { throw ArtifactCatalogError.invalidCatalogState }
+    let operation: FingerprintOperation
+    if let profile: Data = row["generation_profile"] {
+      operation = .generate(try decode(profile))
+    } else if let reference = record.fingerprint {
+      operation = .verify(reference)
+    } else {
+      throw ArtifactCatalogError.invalidCatalogState
+    }
     let token: UUID? = try (row["claim"] as Data?).map { try decode($0) }
     var job = FingerprintJob(
-      id: try decode(row["id"]), artifact: record.handle, reference: reference,
+      id: try decode(row["id"]), artifact: record.handle, operation: operation,
       storageChecksum: record.registration.storageChecksum, createdAt: try decode(row["created_at"])
     )
     if let outcome: Data = row["outcome"] {
@@ -57,14 +86,15 @@ extension SQLiteArtifactRepository {
   private var requestQuery: String {
     """
     SELECT r.id, r.artifact_id, r.created_at, r.claim, r.outcome, r.finished_at,
+           r.generation_profile,
            a.registration, a.registered_at, a.integrity, f.reference
     FROM verification_requests AS r
     JOIN artifacts AS a ON a.id = r.artifact_id
-    JOIN fingerprint_references AS f ON f.artifact_id = r.artifact_id
+    LEFT JOIN fingerprint_references AS f ON f.artifact_id = r.artifact_id
     """
   }
 
-  private func request(_ id: FingerprintJobID, in database: Database) throws -> Request {
+  private func jobRequest(_ id: FingerprintJobID, in database: Database) throws -> Request {
     guard
       let row = try Row.fetchOne(
         database, sql: requestQuery + " WHERE r.id = ?", arguments: [encode(id)]
@@ -74,7 +104,16 @@ extension SQLiteArtifactRepository {
   }
 
   func job(_ id: FingerprintJobID) async throws -> FingerprintJob {
-    try await queue.read { try request(id, in: $0).job }
+    try await queue.read { try jobRequest(id, in: $0).job }
+  }
+
+  func cancel(_ id: FingerprintJobID) async throws {
+    try await queue.write { database in
+      let job = try jobRequest(id, in: database).job
+      if job.status == .cancelled { return }
+      guard job.status.isActive else { throw ArtifactCatalogError.jobAlreadyFinished(id) }
+      try recordOutcome(.cancelled, for: id, at: Date(), in: database)
+    }
   }
 
   func jobs(for id: ArtifactID) async throws -> [FingerprintJob] {
@@ -84,6 +123,29 @@ extension SQLiteArtifactRepository {
         database, sql: requestQuery + " WHERE r.artifact_id = ? ORDER BY r.sequence",
         arguments: [encode(id)]
       ).map { try readRequest($0).job }
+    }
+  }
+
+  func nextRequest() async throws -> FingerprintJob? {
+    try await queue.read { database in
+      let row = try Row.fetchOne(
+        database,
+        sql: requestQuery
+          + " WHERE r.finished_at IS NULL AND r.claim IS NULL ORDER BY r.sequence LIMIT 1"
+      )
+      return try row.map { try readRequest($0).job }
+    }
+  }
+
+  /// Only the exclusive local dispatcher may recover abandoned claims at startup.
+  func recoverInterruptedRequests() async throws {
+    try await queue.write { database in
+      try database.execute(
+        sql: """
+          UPDATE verification_requests SET claim = NULL
+          WHERE finished_at IS NULL AND claim IS NOT NULL
+          """
+      )
     }
   }
 
@@ -98,7 +160,7 @@ extension SQLiteArtifactRepository {
 
   func claim(_ job: FingerprintJob) async throws -> FingerprintClaim {
     try await queue.write { database in
-      let stored = try request(job.id, in: database).job
+      let stored = try jobRequest(job.id, in: database).job
       guard stored.status == .queued else { throw ArtifactCatalogError.jobNotQueued(job.id) }
       guard stored == job else { throw ArtifactCatalogError.jobSuperseded(job.id) }
       let claim = FingerprintClaim(job: job, token: UUID())
@@ -117,7 +179,7 @@ extension SQLiteArtifactRepository {
   private func runningClaim(
     for id: FingerprintJobID, in database: Database
   ) throws -> FingerprintClaim? {
-    let stored = try request(id, in: database)
+    let stored = try jobRequest(id, in: database)
     guard let token = stored.token else { return nil }
     var job = stored.job
     job.status = .queued
@@ -164,16 +226,20 @@ extension SQLiteArtifactRepository {
       guard !status.isActive, status != .superseded else {
         throw ArtifactCatalogError.invalidCatalogState
       }
+      if case .generated(let reference) = status {
+        guard case .generate(let profile) = claim.job.operation, reference.profile == profile else {
+          throw ArtifactCatalogError.invalidReference
+        }
+        let record = try usable(claim.job.artifact.id, in: database)
+        try attach(reference, to: record, in: database)
+      } else if case .generate = claim.job.operation, status == .matched || status.isMismatch {
+        throw ArtifactCatalogError.invalidCatalogState
+      }
       let now = Date()
       var job = claim.job
       job.status = status
       job.finishedAt = now
-      try database.execute(
-        sql: """
-          UPDATE verification_requests SET claim = NULL, outcome = ?, finished_at = ?
-          WHERE id = ?
-          """, arguments: [encode(status), encode(now), encode(job.id)]
-      )
+      try recordOutcome(status, for: job.id, at: now, in: database)
       switch status {
       case .matched:
         try setIntegrity(.verified(job: job.id, timestamp: now), for: job.artifact.id, in: database)
@@ -187,5 +253,18 @@ extension SQLiteArtifactRepository {
       }
       return job
     }
+  }
+
+  /// A terminal outcome removes the job from the partial queue index and
+  /// releases the artifact's active slot without losing its history.
+  private func recordOutcome(
+    _ status: FingerprintJobStatus, for id: FingerprintJobID, at time: Date, in database: Database
+  ) throws {
+    try database.execute(
+      sql: """
+        UPDATE verification_requests SET claim = NULL, outcome = ?, finished_at = ?
+        WHERE id = ?
+        """, arguments: [encode(status), encode(time), encode(id)]
+    )
   }
 }

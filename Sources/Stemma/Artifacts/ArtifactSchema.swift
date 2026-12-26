@@ -19,8 +19,11 @@ extension Database {
             CHECK (artifact_id IS NULL OR artifact_id = id)
           )
           """)
-      try execute(sql: "PRAGMA user_version = 2")
+      fallthrough
     case 2:
+      try execute(sql: Self.fingerprintMigration)
+      try execute(sql: "PRAGMA user_version = 3")
+    case 3:
       break
     default:
       throw ArtifactCatalogError.unsupportedCatalogVersion(version ?? -1)
@@ -62,6 +65,38 @@ extension Database {
       CHECK ((outcome IS NULL) = (finished_at IS NULL)),
       CHECK (finished_at IS NULL OR claim IS NULL)
     );
+    CREATE INDEX requests_artifact ON verification_requests(artifact_id, sequence);
+    CREATE UNIQUE INDEX one_active_request ON verification_requests(artifact_id)
+      WHERE finished_at IS NULL;
+    CREATE INDEX queued_requests ON verification_requests(sequence)
+      WHERE finished_at IS NULL AND claim IS NULL;
+    """
+
+  // Existing verification rows already point to a reference. Generation needs
+  // an artifact before its reference exists, so the two operations use distinct FKs.
+  private static let fingerprintMigration = """
+    ALTER TABLE verification_requests RENAME TO previous_requests;
+    CREATE TABLE verification_requests (
+      sequence INTEGER PRIMARY KEY,
+      id BLOB NOT NULL UNIQUE,
+      artifact_id BLOB NOT NULL REFERENCES artifacts(id),
+      reference_id BLOB REFERENCES fingerprint_references(artifact_id),
+      generation_profile BLOB,
+      created_at BLOB NOT NULL,
+      claim BLOB,
+      outcome BLOB,
+      finished_at BLOB,
+      CHECK ((reference_id IS NULL) != (generation_profile IS NULL)),
+      CHECK (reference_id IS NULL OR reference_id = artifact_id),
+      CHECK ((outcome IS NULL) = (finished_at IS NULL)),
+      CHECK (finished_at IS NULL OR claim IS NULL)
+    );
+    INSERT INTO verification_requests(
+      sequence, id, artifact_id, reference_id, created_at, claim, outcome, finished_at
+    )
+    SELECT sequence, id, artifact_id, artifact_id, created_at, claim, outcome, finished_at
+    FROM previous_requests;
+    DROP TABLE previous_requests;
     CREATE INDEX requests_artifact ON verification_requests(artifact_id, sequence);
     CREATE UNIQUE INDEX one_active_request ON verification_requests(artifact_id)
       WHERE finished_at IS NULL;

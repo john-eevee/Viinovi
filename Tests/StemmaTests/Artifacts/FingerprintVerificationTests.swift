@@ -40,7 +40,7 @@ struct FingerprintVerificationTests {
     let jobID = try await catalog.verify(id)
     let job = try await catalog.repository.job(jobID)
     let altered = FingerprintJob(
-      id: job.id, artifact: job.artifact, reference: job.reference,
+      id: job.id, artifact: job.artifact, operation: job.operation,
       storageChecksum: digest(content, algorithm: "other"), createdAt: job.createdAt
     )
     await #expect(throws: ArtifactCatalogError.jobSuperseded(jobID)) {
@@ -180,6 +180,37 @@ struct FingerprintVerificationTests {
     }
     #expect(try await catalog.repository.job(job).status == .superseded)
     #expect(try await catalog.inspect(id).integrity.isInvalidated)
+  }
+
+  @Test func cancellationRevokesClaimAndPreservesPriorVerification() async throws {
+    let catalog = try makeCatalog()
+    let id = try await catalog.register(registration())
+    let verified = try await catalog.verify(id)
+    _ = try await catalog.runSubmittedJob(verified, using: RecordingWorker())
+    let original = try await catalog.inspect(id)
+    await #expect(throws: ArtifactCatalogError.jobAlreadyFinished(verified)) {
+      try await catalog.cancelFingerprintJob(verified)
+    }
+    let job = try await catalog.verify(id)
+    let claim = try await catalog.repository.claim(catalog.repository.job(job))
+    try await catalog.cancelFingerprintJob(job)
+    let cancelled = try await catalog.repository.job(job)
+    #expect(cancelled.status == .cancelled)
+    #expect(cancelled.finishedAt != nil)
+    #expect(try await catalog.repository.runningClaim(for: job) == nil)
+    #expect(try await catalog.repository.queuedRequests().isEmpty)
+    try await catalog.cancelFingerprintJob(job)
+    #expect(try await catalog.repository.job(job) == cancelled)
+    await #expect(throws: ArtifactCatalogError.jobSuperseded(job)) {
+      try await catalog.repository.finish(claim, status: .mismatched(detail: "late"))
+    }
+    await #expect(throws: ArtifactCatalogError.jobSuperseded(job)) {
+      try await catalog.repository.requeueInterrupted(claim)
+    }
+    let retained = try await catalog.inspect(id)
+    #expect(retained.integrity == original.integrity)
+    #expect(retained.fingerprint == original.fingerprint)
+    #expect(try await catalog.verify(id) != job)
   }
 
   @Test func cancellationRemainsAnOperationalOutcome() async throws {

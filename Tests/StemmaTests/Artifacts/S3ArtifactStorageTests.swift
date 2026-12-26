@@ -40,7 +40,7 @@ private func head(
 @Suite("S3 artifact storage")
 struct S3ArtifactStorageTests {
   @Test func migratesVersionOneWithoutChangingRegistrations() async throws {
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let path = directory.appendingPathComponent("catalog.sqlite").path
     let initial = try SQLiteArtifactRepository(path: path)
@@ -70,7 +70,7 @@ struct S3ArtifactStorageTests {
     let location = ArtifactLocation(
       storage: "https://objects.example.org:9000/research", key: "data", revision: .version(version)
     )
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let file = directory.appendingPathComponent("payload")
     await #expect(throws: TestFailure.unavailable) {
@@ -138,7 +138,7 @@ struct S3ArtifactStorageTests {
     )
     let metadata = try await backend.metadata(for: location)
     #expect(metadata.checksum?.bytes == sha256)
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let file = directory.appendingPathComponent("payload")
     let receipt = try await backend.download(
@@ -174,7 +174,7 @@ struct S3ArtifactStorageTests {
   }
 
   @Test func concurrentCompletionRegistersOnceAfterRestart() async throws {
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let path = directory.appendingPathComponent("catalog.sqlite").path
     let backend = try storage { _ in head() }
@@ -196,44 +196,44 @@ struct S3ArtifactStorageTests {
   }
 }
 
-private func temporaryDirectory() throws -> URL {
+func s3TestDirectory() throws -> URL {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
   return directory
 }
 
+func s3TestEnvironment(in directory: URL) throws -> [String: String] {
+  let schema = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent().deletingLastPathComponent()
+    .appendingPathComponent("config/ServerConfig.pkl")
+  let config = directory.appendingPathComponent("server.pkl")
+  let module = """
+    amends "\(schema.path)"
+    storage = new S3Storage {
+      endpoint = "http://127.0.0.1:9000"
+      bucket = "research"
+      catalogPath = "\(directory.path)/catalog.sqlite"
+      uploadTTLSeconds = 120
+    }
+    """
+  try module.write(to: config, atomically: true, encoding: .utf8)
+  var environment = credentials
+  environment["STEMMA_CONFIG"] = config.path
+  return environment
+}
+
 @Suite("Direct upload routes")
 struct ArtifactUploadRouteTests {
-  private func environment(in directory: URL) throws -> [String: String] {
-    let schema = URL(fileURLWithPath: #filePath)
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .deletingLastPathComponent().deletingLastPathComponent()
-      .appendingPathComponent("config/ServerConfig.pkl")
-    let config = directory.appendingPathComponent("server.pkl")
-    let module = """
-      amends "\(schema.path)"
-      storage = new S3Storage {
-        endpoint = "http://127.0.0.1:9000"
-        bucket = "research"
-        catalogPath = "\(directory.path)/catalog.sqlite"
-        uploadTTLSeconds = 120
-      }
-      """
-    try module.write(to: config, atomically: true, encoding: .utf8)
-    var environment = credentials
-    environment["STEMMA_CONFIG"] = config.path
-    return environment
-  }
-
   @Test func disabledByDefaultAndRequiresCredentials() async throws {
     let app = try await makeApplication(environment: [:])
     try await app.test(.router) { client in
       let response = try await client.execute(uri: "/artifacts/uploads", method: .post)
       #expect(response.status == .notFound)
     }
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    var settings = try environment(in: directory)
+    var settings = try s3TestEnvironment(in: directory)
     settings["AWS_SECRET_ACCESS_KEY"] = nil
     await #expect(throws: S3Error.missingCredentials) {
       try await makeApplication(environment: settings)
@@ -241,9 +241,9 @@ struct ArtifactUploadRouteTests {
   }
 
   @Test func issuesGrantAndConfirmsOnlyAfterSuccessfulHead() async throws {
-    let directory = try temporaryDirectory()
+    let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
-    let settings = try environment(in: directory)
+    let settings = try s3TestEnvironment(in: directory)
     let app = try await makeApplication(environment: settings) { request in
       #expect(request.method == .HEAD)
       return HTTPClientResponse(status: .notFound)

@@ -1,6 +1,7 @@
 import AsyncHTTPClient
 import Hummingbird
 import Logging
+import ServiceLifecycle
 
 enum ServerError: Error, CustomStringConvertible {
   case invalidPort
@@ -43,17 +44,23 @@ func makeApplication(
   }
   router.get("health") { _, _ in "ok" }
 
+  var services: [any Service] = []
   if let config = configuration.storage {
     let storage = try S3ArtifactStorage(
       configuration: config, environment: environment, execute: execute
     )
     let repository = try SQLiteArtifactRepository(path: config.catalogPath)
     ArtifactUploads(storage: storage, repository: repository).addRoutes(to: router)
+    let dispatcher = LocalFingerprintDispatcher(repository: repository, storage: storage)
+    let catalog = ArtifactCatalog(repository: repository, storage: storage, dispatcher: dispatcher)
+    catalog.addFingerprintRoutes(to: router)
+    services.append(dispatcher)
   }
 
   return Application(
     router: router,
     configuration: .init(address: .hostname("127.0.0.1", port: configuration.port)),
+    services: services,
     logger: Logger(label: "stemma")
   )
 }

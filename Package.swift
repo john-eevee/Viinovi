@@ -8,6 +8,7 @@ let package = Package(
     .executable(name: "stemma", targets: ["StemmaServer"])
   ],
   dependencies: [
+    .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
     .package(url: "https://github.com/soto-project/soto-core.git", from: "7.18.0"),
     .package(url: "https://github.com/swift-server/async-http-client.git", from: "1.37.1"),
@@ -26,6 +27,8 @@ let package = Package(
     .target(
       name: "Stemma",
       dependencies: [
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+        .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "NIOHTTP1", package: "swift-nio"),
         .product(name: "_NIOFileSystem", package: "swift-nio"),
         .product(name: "SotoSignerV4", package: "soto-core"),

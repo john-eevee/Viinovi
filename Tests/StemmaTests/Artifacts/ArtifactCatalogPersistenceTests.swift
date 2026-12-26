@@ -18,6 +18,65 @@ struct ArtifactCatalogPersistenceTests {
     try queue.write { try $0.execute(sql: sql) }
   }
 
+  @Test func migratesVersionTwoVerificationClaims() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("catalog.sqlite").path
+    let catalog = try makeCatalog(path: path)
+    let id = try await catalog.register(registration())
+    let job = try await catalog.verify(id)
+    let before = try await catalog.repository.job(job)
+    let claim = try await catalog.repository.claim(before)
+    // Restore the version 2 table layout with a live verification claim.
+    try executeSQL(
+      at: path,
+      """
+      ALTER TABLE verification_requests RENAME TO newer_requests;
+      CREATE TABLE verification_requests (
+        sequence INTEGER PRIMARY KEY, id BLOB NOT NULL UNIQUE,
+        artifact_id BLOB NOT NULL REFERENCES fingerprint_references(artifact_id),
+        created_at BLOB NOT NULL, claim BLOB, outcome BLOB, finished_at BLOB
+      );
+      INSERT INTO verification_requests
+      SELECT sequence, id, artifact_id, created_at, claim, outcome, finished_at FROM newer_requests;
+      DROP TABLE newer_requests;
+      PRAGMA user_version = 2;
+      """)
+    let upgraded = try makeCatalog(path: path)
+    try await upgraded.repository.requireCurrent(claim)
+    _ = try await upgraded.repository.finish(claim, status: .matched)
+    #expect(try await upgraded.repository.job(job).status == .matched)
+    #expect(try await upgraded.inspect(id).fingerprint == reference)
+  }
+
+  @Test func generationAttachesReferenceAndFinishesAtomically() async throws {
+    let directory = try temporaryDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let path = directory.appendingPathComponent("catalog.sqlite").path
+    let catalog = try makeCatalog(path: path)
+    let id = try await catalog.register(registration(fingerprint: nil))
+    let job = try await catalog.generateFingerprint(id, profile: reference.profile)
+    let claim = try await catalog.repository.claim(catalog.repository.job(job))
+    await #expect(throws: ArtifactCatalogError.generationInProgress(id)) {
+      try await catalog.attachFingerprint(reference, to: id)
+    }
+    try executeSQL(
+      at: path,
+      """
+      CREATE TRIGGER reject_outcome BEFORE UPDATE OF outcome ON verification_requests
+      BEGIN SELECT RAISE(ABORT, 'injected failure'); END
+      """)
+    await #expect(throws: DatabaseError.self) {
+      try await catalog.repository.finish(claim, status: .generated(reference))
+    }
+    #expect(try await catalog.inspect(id).fingerprint == nil)
+    #expect(try await catalog.repository.job(job).status == .running)
+    try executeSQL(at: path, "DROP TRIGGER reject_outcome")
+    _ = try await catalog.repository.finish(claim, status: .generated(reference))
+    #expect(try await catalog.inspect(id).fingerprint == reference)
+    #expect(try await catalog.inspect(id).integrity == .unverified)
+  }
+
   @Test func reopensRegistrationsJobsAndEvidence() async throws {
     let directory = try temporaryDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -101,7 +160,7 @@ struct ArtifactCatalogPersistenceTests {
     let submitted = await dispatcher.submissions
     #expect(submitted.count == 1)
     let job = try #require(submitted.first)
-    #expect(job.reference == record.fingerprint)
+    #expect(job.operation == .verify(try #require(record.fingerprint)))
     async let firstClaim = claim(job, in: first)
     async let secondClaim = claim(job, in: second)
     let (won, lost) = try await (firstClaim, secondClaim)

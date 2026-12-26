@@ -95,12 +95,12 @@ actor RecordingWorker: FingerprintWorker {
   }
 
   func compare(
-    artifact: URL, against reference: URL, profile: FingerprintProfile
+    artifact: URL, against reference: URL, expected: FingerprintReference
   ) throws -> FingerprintComparison {
     calls += 1
     #expect(try Data(contentsOf: artifact) == content)
     #expect(try Data(contentsOf: reference) == fingerprintFile)
-    #expect(profile.format == "fasta")
+    #expect(expected.profile.format == "fasta")
     if fails { throw TestFailure.unavailable }
     return comparison
   }
@@ -116,7 +116,7 @@ actor InvalidatingWorker: FingerprintWorker {
   }
 
   func compare(
-    artifact: URL, against reference: URL, profile: FingerprintProfile
+    artifact: URL, against reference: URL, expected: FingerprintReference
   ) async throws -> FingerprintComparison {
     try await catalog.invalidate(artifactID, reason: .manual(reason: "quarantine"))
     return .matched
@@ -125,7 +125,7 @@ actor InvalidatingWorker: FingerprintWorker {
 
 actor CancellingWorker: FingerprintWorker {
   func compare(
-    artifact: URL, against reference: URL, profile: FingerprintProfile
+    artifact: URL, against reference: URL, expected: FingerprintReference
   ) throws -> FingerprintComparison {
     withUnsafeCurrentTask { $0?.cancel() }
     try Task.checkCancellation()
@@ -135,9 +135,12 @@ actor CancellingWorker: FingerprintWorker {
 
 actor RecordingDispatcher: FingerprintDispatcher {
   var submissions: [FingerprintJob] = []
+  var cancellations: [FingerprintJobID] = []
   var fails = false
 
   func setFailure(_ fails: Bool) { self.fails = fails }
+
+  func cancel(_ id: FingerprintJobID) { cancellations.append(id) }
 
   func submit(_ job: FingerprintJob) throws {
     if fails { throw TestFailure.unavailable }

@@ -34,18 +34,24 @@ share the bytes while the run history preserves both explanations. This
 distinction matters when a researcher asks why a result appeared or whether
 a previous computation can be reused.
 
-## Checking a stored artifact
+## Storing and checking an artifact
 
-The catalog will resolve the exact object revision and compare the storage
-provider’s checksum when a comparable value is available. A mismatch stops
-the check before download. Otherwise, the catalog checks the downloaded
-bytes against the registered digest and size.
+The [Artifact Catalog guide](artifact-catalog.md) describes the storage and
+verification services that a workflow can use.
 
-For an artifact with a saved structural fingerprint, a worker can compare
-the checked file with that reference using the same format and schema.
-A structural comparison can recognize equivalent content in files with
-different byte sequences. The [Artifact Catalog guide](artifact-catalog.md)
-explains the evidence behind each integrity decision.
+1. [Upload to S3](artifact-catalog.md#direct-s3-uploads). The client sends
+   the bytes directly to storage. Stemma checks the size and SHA-256 and
+   registers the exact object version. Files larger than 5 GiB can resume
+   from the parts S3 has already received.
+2. [Generate a reference](artifact-catalog.md#generating-and-verifying-fingerprints).
+   The catalog checks the artifact before the worker computes its structural
+   fingerprint. The worker saves the reference in S3 and the catalog records
+   its version and comparison profile.
+3. [Verify the artifact](artifact-catalog.md#verification-sequence).
+   The worker checks both pinned objects and recomputes the fingerprint with
+   the saved profile. A compatible mismatch invalidates the registration.
+   [Cancelling the job](artifact-catalog.md#cancelling-a-job) preserves prior
+   integrity and prevents a late result from changing it.
 
 ## Verifying a run
 

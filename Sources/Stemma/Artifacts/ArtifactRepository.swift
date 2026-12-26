@@ -20,10 +20,11 @@ protocol ArtifactRepository: Sendable {
   /// A mismatch quarantines the artifact. A successful request returns a job only
   /// for the caller that created it. Concurrent callers receive the same ID.
   func recordChecksum(
-    _ result: ChecksumVerification, for id: ArtifactID, requestingVerification: Bool
-  ) async throws -> VerificationRequest?
+    _ result: ChecksumVerification, for id: ArtifactID, request: FingerprintRequest?
+  ) async throws -> FingerprintSubmission?
 
   func job(_ id: FingerprintJobID) async throws -> FingerprintJob
+  func cancel(_ id: FingerprintJobID) async throws
   func jobs(for id: ArtifactID) async throws -> [FingerprintJob]
   func queuedRequests() async throws -> [FingerprintJob]
   func claim(_ job: FingerprintJob) async throws -> FingerprintClaim
@@ -34,7 +35,12 @@ protocol ArtifactRepository: Sendable {
   func requeueInterrupted(_ claim: FingerprintClaim) async throws
 }
 
-enum VerificationRequest: Sendable {
+enum FingerprintRequest: Sendable {
+  case generate(FingerprintProfile)
+  case verify
+}
+
+enum FingerprintSubmission: Sendable {
   case existing(FingerprintJobID)
   case created(FingerprintJob)
 }
