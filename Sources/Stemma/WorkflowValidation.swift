@@ -1,0 +1,126 @@
+extension WorkflowDefinition {
+  enum ValidationError: Error, Equatable, CustomStringConvertible {
+    case invalidHeader
+    case reservedStep
+    case invalidPort(Endpoint)
+    case unsupportedProfile(Endpoint)
+    case unknownSource(Endpoint)
+    case unknownDestination(Endpoint)
+    case duplicate(Edge)
+    case competingSources(Endpoint)
+    case missingSource(Endpoint)
+    case formatMismatch(Edge)
+    case profileMismatch(Edge)
+    case cycle([String])
+
+    var description: String {
+      switch self {
+      case .invalidHeader: "Expected schema version 1 and a nonempty workflow ID and name"
+      case .reservedStep: "The step ID 'workflow' is reserved for workflow inputs and outputs"
+      case .invalidPort(let port): "Expected nonempty node, port and format for \(port)"
+      case .unsupportedProfile(let port): "Unsupported fingerprint profile for \(port)"
+      case .unknownSource(let port): "Unknown source \(port)"
+      case .unknownDestination(let port): "Unknown destination \(port)"
+      case .duplicate(let edge): "Duplicate edge \(edge)"
+      case .competingSources(let port): "Multiple sources for \(port)"
+      case .missingSource(let port): "Missing source for \(port)"
+      case .formatMismatch(let edge): "Incompatible file formats on \(edge)"
+      case .profileMismatch(let edge): "Incompatible fingerprint profiles on \(edge)"
+      case .cycle(let path): "Cycle through \(path.joined(separator: " -> "))"
+      }
+    }
+  }
+
+  func validate() throws {
+    guard header.schemaVersion == 1, !header.id.isEmpty, !header.name.isEmpty else {
+      throw ValidationError.invalidHeader
+    }
+    guard steps["workflow"] == nil else { throw ValidationError.reservedStep }
+
+    // At the boundary a workflow input supplies a file and a workflow output receives one.
+    var nodes = steps
+    nodes["workflow"] = Step(inputs: outputs, outputs: inputs)
+    let sources = try ports(in: nodes, at: \.outputs)
+    let destinations = try ports(in: nodes, at: \.inputs)
+    var incoming: [Endpoint: Edge] = [:]
+    var successors: [String: [String]] = [:]
+    for edge in edges {
+      guard let source = sources[edge.source] else {
+        throw ValidationError.unknownSource(edge.source)
+      }
+      guard let target = destinations[edge.destination] else {
+        throw ValidationError.unknownDestination(edge.destination)
+      }
+      if let previous = incoming[edge.destination] {
+        if previous == edge { throw ValidationError.duplicate(edge) }
+        throw ValidationError.competingSources(edge.destination)
+      }
+      try checkCompatibility(edge, source: source, target: target)
+      incoming[edge.destination] = edge
+      if edge.source.node != "workflow", edge.destination.node != "workflow" {
+        successors[edge.source.node, default: []].append(edge.destination.node)
+      }
+    }
+    for endpoint in destinations.keys where incoming[endpoint] == nil {
+      throw ValidationError.missingSource(endpoint)
+    }
+    try checkCycles(successors)
+  }
+
+  private func checkCompatibility(_ edge: Edge, source: Port, target: Port) throws {
+    guard source.format == target.format else { throw ValidationError.formatMismatch(edge) }
+    if let required = target.profile, required != source.profile {
+      throw ValidationError.profileMismatch(edge)
+    }
+  }
+
+  private func ports(
+    in nodes: [String: Step], at direction: KeyPath<Step, [String: Port]>
+  ) throws -> [Endpoint: Port] {
+    var result: [Endpoint: Port] = [:]
+    for (node, step) in nodes {
+      for (name, port) in step[keyPath: direction] {
+        let endpoint = Endpoint(node: node, port: name)
+        guard !node.isEmpty, !name.isEmpty, !port.format.isEmpty else {
+          throw ValidationError.invalidPort(endpoint)
+        }
+        if let profile = port.profile, profile.specification == nil {
+          throw ValidationError.unsupportedProfile(endpoint)
+        }
+        result[endpoint] = port
+      }
+    }
+    return result
+  }
+
+  // Keep the active path explicitly so long chains do not exhaust the call stack.
+  private func checkCycles(_ successors: [String: [String]]) throws {
+    var finished: Set<String> = []
+    for start in steps.keys.sorted() where !finished.contains(start) {
+      var path = [start]
+      var positions = [start: 0]
+      var nextIndex = [0]
+      while let node = path.last {
+        let children = successors[node] ?? []
+        let index = nextIndex[path.count - 1]
+        if index == children.count {
+          finished.insert(node)
+          positions[node] = nil
+          path.removeLast()
+          nextIndex.removeLast()
+          continue
+        }
+        nextIndex[path.count - 1] += 1
+        let child = children[index]
+        if let position = positions[child] {
+          throw ValidationError.cycle(Array(path[position...]) + [child])
+        }
+        if !finished.contains(child) {
+          positions[child] = path.count
+          path.append(child)
+          nextIndex.append(0)
+        }
+      }
+    }
+  }
+}

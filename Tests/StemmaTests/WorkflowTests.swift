@@ -1,0 +1,149 @@
+import Foundation
+import Testing
+
+@testable import Stemma
+
+@Suite("Pkl workflows")
+struct WorkflowTests {
+  private typealias Endpoint = WorkflowDefinition.Endpoint
+  private typealias Edge = WorkflowDefinition.Edge
+  private typealias Port = WorkflowDefinition.Port
+  private typealias ValidationError = WorkflowDefinition.ValidationError
+
+  private let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+
+  private func edge(_ source: String, _ output: String, _ target: String, _ input: String) -> Edge {
+    Edge(
+      source: Endpoint(node: source, port: output),
+      destination: Endpoint(node: target, port: input))
+  }
+
+  @Test func loadsExample() async throws {
+    let workflow = try await WorkflowDefinition.load(
+      path: root.appendingPathComponent("examples/workflow.pkl").path)
+    #expect(workflow.header.id == "sequence-summary")
+    #expect(workflow.header.schemaVersion == 1)
+    #expect(
+      workflow.inputs["raw"]?.profile
+        == FingerprintProfile(
+          format: "fasta", algorithm: "order-independent", schemaVersion: 1))
+    #expect(workflow.outputs["summary"]?.format == "json")
+    #expect(workflow.steps["report"]?.inputs["table"]?.format == "csv")
+    #expect(
+      workflow.edges == [
+        edge("workflow", "raw", "clean", "raw"),
+        edge("clean", "data", "stats", "data"),
+        edge("clean", "data", "report", "data"),
+        edge("stats", "table", "report", "table"),
+        edge("report", "summary", "workflow", "summary"),
+      ])
+  }
+
+  @Test(arguments: ["malformed-workflow.pkl", "unsupported-workflow.pkl"])
+  func rejectsInvalidPkl(_ name: String) async {
+    await #expect(throws: (any Error).self) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/\(name)").path)
+    }
+  }
+
+  @Test func rejectsUnsupportedProfile() async {
+    let output = Endpoint(node: "report", port: "summary")
+    await #expect(throws: ValidationError.unsupportedProfile(output)) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/unsupported-profile.pkl").path)
+    }
+  }
+
+  private let file = Port(format: "fasta", fingerprint: nil)
+  private let header = WorkflowDefinition.Header(
+    schemaVersion: 1, id: "example", name: "Example", description: nil)
+
+  private func graph(
+    _ edges: [Edge], source: Port? = nil, target: Port? = nil
+  ) -> WorkflowDefinition {
+    WorkflowDefinition(
+      header: header, inputs: ["raw": source ?? file], outputs: ["result": file],
+      steps: ["clean": .init(inputs: ["input": target ?? file], outputs: ["data": file])],
+      edges: edges)
+  }
+
+  @Test func requiresOneSourcePerDestination() {
+    let input = edge("workflow", "raw", "clean", "input")
+    let output = edge("clean", "data", "workflow", "result")
+    let other = edge("workflow", "raw", "workflow", "result")
+    #expect(throws: ValidationError.missingSource(input.destination)) {
+      try graph([output]).validate()
+    }
+    #expect(throws: ValidationError.missingSource(output.destination)) {
+      try graph([input]).validate()
+    }
+    #expect(throws: ValidationError.duplicate(input)) {
+      try graph([input, input, output]).validate()
+    }
+    #expect(throws: ValidationError.competingSources(output.destination)) {
+      try graph([input, output, other]).validate()
+    }
+  }
+
+  @Test func rejectsUnknownAndReversedEndpoints() {
+    let unknown = edge("missing", "data", "clean", "input")
+    let reversed = edge("clean", "input", "workflow", "raw")
+    let wrongBoundary = edge("clean", "data", "workflow", "raw")
+    #expect(throws: ValidationError.unknownSource(unknown.source)) {
+      try graph([unknown]).validate()
+    }
+    #expect(throws: ValidationError.unknownSource(reversed.source)) {
+      try graph([reversed]).validate()
+    }
+    #expect(throws: ValidationError.unknownDestination(wrongBoundary.destination)) {
+      try graph([wrongBoundary]).validate()
+    }
+  }
+
+  @Test func checksFileContracts() throws {
+    let input = edge("workflow", "raw", "clean", "input")
+    let output = edge("clean", "data", "workflow", "result")
+    let required = Port(
+      format: "fasta", fingerprint: .init(algorithm: "structural", schemaVersion: 1))
+    let other = Port(
+      format: "fasta", fingerprint: .init(algorithm: "order-independent", schemaVersion: 1))
+    try graph([input, output], source: required).validate()
+    #expect(throws: ValidationError.formatMismatch(input)) {
+      try graph([input, output], source: Port(format: "csv", fingerprint: nil)).validate()
+    }
+    #expect(throws: ValidationError.profileMismatch(input)) {
+      try graph([input, output], target: required).validate()
+    }
+    #expect(throws: ValidationError.profileMismatch(input)) {
+      try graph([input, output], source: other, target: required).validate()
+    }
+  }
+
+  @Test func rejectsReservedStep() {
+    let workflow = WorkflowDefinition(
+      header: header, inputs: [:], outputs: [:],
+      steps: ["workflow": .init(inputs: [:], outputs: [:])], edges: [])
+    #expect(throws: ValidationError.reservedStep) { try workflow.validate() }
+  }
+
+  @Test func reportsOnlyStepsInTheCycle() {
+    let step = WorkflowDefinition.Step(inputs: ["input": file], outputs: ["data": file])
+    let workflow = WorkflowDefinition(
+      header: header, inputs: [:], outputs: [:], steps: ["a": step, "b": step, "c": step],
+      edges: [
+        edge("c", "data", "a", "input"),
+        edge("b", "data", "c", "input"),
+        edge("c", "data", "b", "input"),
+      ])
+    #expect(throws: ValidationError.cycle(["b", "c", "b"])) { try workflow.validate() }
+    let loop = edge("clean", "data", "clean", "input")
+    let output = edge("clean", "data", "workflow", "result")
+    #expect(throws: ValidationError.cycle(["clean", "clean"])) {
+      try graph([loop, output]).validate()
+    }
+  }
+}

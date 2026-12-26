@@ -15,6 +15,47 @@ you trace a changed result back to the first output that differed.
 | Run history | Connect each step’s inputs and outputs to its code, parameters and environment | A record of how a result was produced |
 | Workflow verifier | Compare each output with the corresponding baseline output | A decision to continue or stop, with evidence of any difference |
 
+## Defining a workflow
+
+Start with the [sequence summary example](../examples/workflow.pkl). It
+amends the [Pkl workflow schema](../config/Workflow.pkl) and gives the
+workflow a stable ID, name and optional description. Version 1 describes
+an acyclic graph. Each step ID identifies a node and each named port
+carries one required file.
+
+An edge connects a `from` endpoint to a `to` endpoint. Each endpoint has
+a node and a port. The reserved node `workflow` supplies external inputs
+and receives final outputs. Every step input and workflow output needs
+exactly one source. A source can supply several destinations.
+
+Formats must match across the edge. A destination that requires a
+fingerprint also requires the source to declare the same algorithm and
+profile version. The catalog defines which combinations are supported.
+For example, the sequence summary requests an order-independent FASTA
+fingerprint. The statistics table only needs the exact byte digest.
+
+Inspect the evaluated definition from the repository root.
+
+```sh
+pkl eval -f json examples/workflow.pkl
+```
+
+### Handoff to the orchestrator
+
+The Swift entry point `try await WorkflowDefinition.load(path:)` evaluates
+the module and checks its ports, connections and dependencies. It returns
+the validated graph. The future orchestrator will receive that graph,
+bindings from workflow input names to registered artifacts, and executable
+bindings keyed by step ID.
+
+The run record will associate each produced file with its step and output
+port. Record the artifact ID, byte count, SHA-256 and any fingerprint
+reference once per output. In the example, both `stats.data` and
+`report.data` consume the artifact produced at `clean.data`. Each consumer
+links its input to that same output record. Baseline verification compares
+the SHA-256 of corresponding outputs even when their structural fingerprints
+match.
+
 ## From a workflow to a result
 
 Imagine an experiment that cleans a dataset, calculates statistics and

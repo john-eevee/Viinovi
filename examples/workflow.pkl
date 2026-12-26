@@ -1,0 +1,58 @@
+amends "../config/Workflow.pkl"
+
+header {
+  id = "sequence-summary"
+  name = "Sequence summary"
+  description = "Clean a FASTA file and combine the sequences with their statistics."
+}
+
+local sequences = new Port {
+  format = "fasta"
+  fingerprint = new Fingerprint { algorithm = "order-independent" }
+}
+
+local statistics = new Port { format = "csv" }
+
+inputs { ["raw"] = sequences }
+outputs { ["summary"] { format = "json" } }
+
+steps {
+  ["clean"] {
+    inputs { ["raw"] = sequences }
+    outputs { ["data"] = sequences }
+  }
+  ["stats"] {
+    inputs { ["data"] = sequences }
+    outputs { ["table"] = statistics }
+  }
+  ["report"] {
+    inputs {
+      ["data"] = sequences
+      ["table"] = statistics
+    }
+    outputs { ["summary"] { format = "json" } }
+  }
+}
+
+edges {
+  new {
+    from { node = "workflow"; port = "raw" }
+    to { node = "clean"; port = "raw" }
+  }
+  new {
+    from { node = "clean"; port = "data" }
+    to { node = "stats"; port = "data" }
+  }
+  new {
+    from { node = "clean"; port = "data" }
+    to { node = "report"; port = "data" }
+  }
+  new {
+    from { node = "stats"; port = "table" }
+    to { node = "report"; port = "table" }
+  }
+  new {
+    from { node = "report"; port = "summary" }
+    to { node = "workflow"; port = "summary" }
+  }
+}

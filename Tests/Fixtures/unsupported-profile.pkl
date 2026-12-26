@@ -1,0 +1,11 @@
+amends "../../examples/workflow.pkl"
+
+steps {
+  ["report"] {
+    outputs {
+      ["summary"] {
+        fingerprint = new Fingerprint { algorithm = "sequence-multiset" }
+      }
+    }
+  }
+}

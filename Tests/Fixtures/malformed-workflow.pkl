@@ -1,0 +1,3 @@
+amends "../../config/Workflow.pkl"
+
+header { id = "broken"; name = "Missing closing brace"
