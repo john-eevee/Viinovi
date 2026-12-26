@@ -26,6 +26,11 @@ struct WorkflowTests {
       path: root.appendingPathComponent("examples/workflow.pkl").path)
     #expect(workflow.header.id == "sequence-summary")
     #expect(workflow.header.schemaVersion == 1)
+    #expect(workflow.microVMs["analysis"] == .image("images/analysis.img"))
+    #expect(workflow.microVMs["reporting"] == .build("build/reporting.pkl"))
+    #expect(workflow.steps["clean"]?.microVM == "analysis")
+    #expect(workflow.steps["stats"]?.microVM == "analysis")
+    #expect(workflow.steps["report"]?.microVM == "reporting")
     #expect(
       workflow.inputs["raw"]?.profile
         == FingerprintProfile(
@@ -42,11 +47,22 @@ struct WorkflowTests {
       ])
   }
 
-  @Test(arguments: ["malformed-workflow.pkl", "unsupported-workflow.pkl"])
+  @Test(arguments: [
+    "malformed-workflow.pkl", "unsupported-workflow.pkl", "duplicate-step.pkl",
+    "missing-vm-source.pkl", "conflicting-vm-sources.pkl", "blank-vm-path.pkl",
+    "missing-step-vm.pkl", "workflow-without-vms.pkl",
+  ])
   func rejectsInvalidPkl(_ name: String) async {
     await #expect(throws: (any Error).self) {
       try await WorkflowDefinition.load(
         path: root.appendingPathComponent("Tests/Fixtures/\(name)").path)
+    }
+  }
+
+  @Test func rejectsUnknownMicroVM() async {
+    await #expect(throws: ValidationError.unknownMicroVM(step: "clean", name: "missing")) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/unknown-vm.pkl").path)
     }
   }
 
@@ -59,16 +75,18 @@ struct WorkflowTests {
   }
 
   private let file = Port(format: "fasta", fingerprint: nil)
+  private let microVMs: [String: WorkflowDefinition.MicroVM] = ["analysis": .image("analysis.img")]
   private let header = WorkflowDefinition.Header(
     schemaVersion: 1, id: "example", name: "Example", description: nil)
 
   private func graph(
     _ edges: [Edge], source: Port? = nil, target: Port? = nil
   ) -> WorkflowDefinition {
-    WorkflowDefinition(
+    let clean = WorkflowDefinition.Step(
+      microVM: "analysis", inputs: ["input": target ?? file], outputs: ["data": file])
+    return WorkflowDefinition(
       header: header, inputs: ["raw": source ?? file], outputs: ["result": file],
-      steps: ["clean": .init(inputs: ["input": target ?? file], outputs: ["data": file])],
-      edges: edges)
+      microVMs: microVMs, steps: ["clean": clean], edges: edges)
   }
 
   @Test func requiresOneSourcePerDestination() {
@@ -126,14 +144,17 @@ struct WorkflowTests {
   @Test func rejectsReservedStep() {
     let workflow = WorkflowDefinition(
       header: header, inputs: [:], outputs: [:],
-      steps: ["workflow": .init(inputs: [:], outputs: [:])], edges: [])
+      microVMs: microVMs,
+      steps: ["workflow": .init(microVM: "analysis", inputs: [:], outputs: [:])], edges: [])
     #expect(throws: ValidationError.reservedStep) { try workflow.validate() }
   }
 
   @Test func reportsOnlyStepsInTheCycle() {
-    let step = WorkflowDefinition.Step(inputs: ["input": file], outputs: ["data": file])
+    let step = WorkflowDefinition.Step(
+      microVM: "analysis", inputs: ["input": file], outputs: ["data": file])
     let workflow = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:], steps: ["a": step, "b": step, "c": step],
+      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      steps: ["a": step, "b": step, "c": step],
       edges: [
         edge("c", "data", "a", "input"),
         edge("b", "data", "c", "input"),

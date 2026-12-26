@@ -20,7 +20,14 @@ class Port {
 
 typealias Ports = Mapping<String(!isEmpty), Port>
 
+/// Supply exactly one path, to an existing image or an external build file.
+class MicroVM {
+  image: String(!isBlank)? = null
+  build: String(!isBlank)? = null
+}
+
 class Step {
+  microVM: String(!isBlank)
   inputs: Ports
   outputs: Ports
 }
@@ -38,5 +45,8 @@ class Edge {
 header: Header
 inputs: Ports
 outputs: Ports
-steps: Mapping<String(!isEmpty), Step>
+microVMs: Mapping<String(!isBlank), MicroVM((image != null) != (build != null))>(!isEmpty)
+
+/// The mapping key is the unique step name used by edge endpoints.
+steps: Mapping<String(!isBlank), Step>
 edges: Listing<Edge>

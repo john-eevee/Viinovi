@@ -2,6 +2,7 @@ extension WorkflowDefinition {
   enum ValidationError: Error, Equatable, CustomStringConvertible {
     case invalidHeader
     case reservedStep
+    case unknownMicroVM(step: String, name: String)
     case invalidPort(Endpoint)
     case unsupportedProfile(Endpoint)
     case unknownSource(Endpoint)
@@ -16,7 +17,9 @@ extension WorkflowDefinition {
     var description: String {
       switch self {
       case .invalidHeader: "Expected schema version 1 and a nonempty workflow ID and name"
-      case .reservedStep: "The step ID 'workflow' is reserved for workflow inputs and outputs"
+      case .reservedStep: "The step name 'workflow' is reserved for workflow inputs and outputs"
+      case .unknownMicroVM(let step, let name):
+        "Step '\(step)' references unknown microVM '\(name)'"
       case .invalidPort(let port): "Expected nonempty node, port and format for \(port)"
       case .unsupportedProfile(let port): "Unsupported fingerprint profile for \(port)"
       case .unknownSource(let port): "Unknown source \(port)"
@@ -35,13 +38,11 @@ extension WorkflowDefinition {
     guard header.schemaVersion == 1, !header.id.isEmpty, !header.name.isEmpty else {
       throw ValidationError.invalidHeader
     }
-    guard steps["workflow"] == nil else { throw ValidationError.reservedStep }
+    try validateSteps()
 
     // At the boundary a workflow input supplies a file and a workflow output receives one.
-    var nodes = steps
-    nodes["workflow"] = Step(inputs: outputs, outputs: inputs)
-    let sources = try ports(in: nodes, at: \.outputs)
-    let destinations = try ports(in: nodes, at: \.inputs)
+    let sources = try ports(at: \.outputs, boundary: inputs)
+    let destinations = try ports(at: \.inputs, boundary: outputs)
     var incoming: [Endpoint: Edge] = [:]
     var successors: [String: [String]] = [:]
     for edge in edges {
@@ -67,6 +68,13 @@ extension WorkflowDefinition {
     try checkCycles(successors)
   }
 
+  private func validateSteps() throws {
+    guard steps["workflow"] == nil else { throw ValidationError.reservedStep }
+    for (name, step) in steps where microVMs[step.microVM] == nil {
+      throw ValidationError.unknownMicroVM(step: name, name: step.microVM)
+    }
+  }
+
   private func checkCompatibility(_ edge: Edge, source: Port, target: Port) throws {
     guard source.format == target.format else { throw ValidationError.formatMismatch(edge) }
     if let required = target.profile, required != source.profile {
@@ -75,11 +83,13 @@ extension WorkflowDefinition {
   }
 
   private func ports(
-    in nodes: [String: Step], at direction: KeyPath<Step, [String: Port]>
+    at direction: KeyPath<Step, [String: Port]>, boundary: [String: Port]
   ) throws -> [Endpoint: Port] {
+    var nodes = steps.mapValues { $0[keyPath: direction] }
+    nodes["workflow"] = boundary
     var result: [Endpoint: Port] = [:]
-    for (node, step) in nodes {
-      for (name, port) in step[keyPath: direction] {
+    for (node, ports) in nodes {
+      for (name, port) in ports {
         let endpoint = Endpoint(node: node, port: name)
         guard !node.isEmpty, !name.isEmpty, !port.format.isEmpty else {
           throw ValidationError.invalidPort(endpoint)

@@ -20,8 +20,16 @@ you trace a changed result back to the first output that differed.
 Start with the [sequence summary example](../examples/workflow.pkl). It
 amends the [Pkl workflow schema](../config/Workflow.pkl) and gives the
 workflow a stable ID, name and optional description. Version 1 describes
-an acyclic graph. Each step ID identifies a node and each named port
-carries one required file.
+an acyclic graph. Each key in `steps` is a unique step name. Edges use
+that name to identify the node. Each named port carries one required file.
+
+Declare at least one environment in `microVMs`. Each entry takes exactly one
+path, either `image` for an existing VM image or `build` for an external
+build file. Every step must select a declared environment by setting `microVM`
+to its name. In the example, `clean` and `stats` share the `analysis` image
+and `report` uses the `reporting` build file. The loader checks the
+declarations and references and preserves the paths as written for the
+future orchestrator.
 
 An edge connects a `from` endpoint to a `to` endpoint. Each endpoint has
 a node and a port. The reserved node `workflow` supplies external inputs
@@ -46,7 +54,7 @@ The Swift entry point `try await WorkflowDefinition.load(path:)` evaluates
 the module and checks its ports, connections and dependencies. It returns
 the validated graph. The future orchestrator will receive that graph,
 bindings from workflow input names to registered artifacts, and executable
-bindings keyed by step ID.
+bindings keyed by step name.
 
 The run record will associate each produced file with its step and output
 port. Record the artifact ID, byte count, SHA-256 and any fingerprint

@@ -24,7 +24,13 @@ struct WorkflowDefinition: Decodable, Sendable {
     }
   }
 
+  enum MicroVM: Decodable, Equatable, Sendable {
+    case image(String)
+    case build(String)
+  }
+
   struct Step: Decodable, Sendable {
+    let microVM: String
     let inputs: [String: Port]
     let outputs: [String: Port]
   }
@@ -46,6 +52,7 @@ struct WorkflowDefinition: Decodable, Sendable {
   let header: Header
   let inputs: [String: Port]
   let outputs: [String: Port]
+  let microVMs: [String: MicroVM]
   let steps: [String: Step]
   let edges: [Edge]
 
@@ -57,6 +64,27 @@ struct WorkflowDefinition: Decodable, Sendable {
     }
     try definition.validate()
     return definition
+  }
+}
+
+extension WorkflowDefinition.MicroVM {
+  private enum CodingKeys: String, CodingKey {
+    case image, build
+  }
+
+  init(from decoder: any Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    let image = try values.decodeIfPresent(String.self, forKey: .image)
+    let build = try values.decodeIfPresent(String.self, forKey: .build)
+    switch (image, build) {
+    case (let path?, nil) where path.contains(where: { !$0.isWhitespace }):
+      self = .image(path)
+    case (nil, let path?) where path.contains(where: { !$0.isWhitespace }):
+      self = .build(path)
+    default:
+      throw DecodingError.dataCorrupted(
+        .init(codingPath: decoder.codingPath, debugDescription: "Expected one image or build path"))
+    }
   }
 }
 

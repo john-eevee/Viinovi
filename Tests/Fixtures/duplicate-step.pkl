@@ -1,0 +1,6 @@
+amends "../../examples/workflow.pkl"
+
+steps {
+  ["clean"] { inputs {} }
+  ["clean"] { outputs {} }
+}

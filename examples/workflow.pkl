@@ -16,16 +16,24 @@ local statistics = new Port { format = "csv" }
 inputs { ["raw"] = sequences }
 outputs { ["summary"] { format = "json" } }
 
+microVMs {
+  ["analysis"] { image = "images/analysis.img" }
+  ["reporting"] { build = "build/reporting.pkl" }
+}
+
 steps {
   ["clean"] {
+    microVM = "analysis"
     inputs { ["raw"] = sequences }
     outputs { ["data"] = sequences }
   }
   ["stats"] {
+    microVM = "analysis"
     inputs { ["data"] = sequences }
     outputs { ["table"] = statistics }
   }
   ["report"] {
+    microVM = "reporting"
     inputs {
       ["data"] = sequences
       ["table"] = statistics
