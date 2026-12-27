@@ -22,6 +22,11 @@ struct WorkflowDefinition: Decodable, Sendable {
         FingerprintProfile(format: format, algorithm: $0.algorithm, schemaVersion: $0.schemaVersion)
       }
     }
+
+    /// Every produced file needs a reference before it can be handed off.
+    var outputProfile: FingerprintProfile {
+      profile ?? FingerprintProfile(format: format, algorithm: "structural", schemaVersion: 1)
+    }
   }
 
   enum MicroVM: Decodable, Equatable, Sendable {

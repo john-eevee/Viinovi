@@ -9,7 +9,8 @@ you trace a changed result back to the first output that differed.
 | Part | Responsibility | What it passes on |
 | --- | --- | --- |
 | Workflow | Define steps, named inputs and outputs, and their dependencies | A plan the executor can follow |
-| Local executor | Run ready steps and coordinate checks before releasing outputs | Produced files and the circumstances of each step |
+| Orchestrator | Validate a workflow, assign uploads and release handoffs | A run with named inputs, outputs and fingerprint references |
+| Step executor | Run a step with checked inputs and transfer its outputs | File sizes, SHA-256 digests and uploaded bytes |
 | Object storage | Keep immutable copies of input and output bytes | A pinned location for each stored object |
 | Artifact Catalog | Register objects, resolve their locations and track integrity | Artifact identities and verification evidence |
 | Run history | Connect each step’s inputs and outputs to its code, parameters and environment | A record of how a result was produced |
@@ -29,7 +30,7 @@ build file. Every step must select a declared environment by setting `microVM`
 to its name. In the example, `clean` and `stats` share the `analysis` image
 and `report` uses the `reporting` build file. The loader checks the
 declarations and references and preserves the paths as written for the
-future orchestrator.
+step executor.
 
 An edge connects a `from` endpoint to a `to` endpoint. Each endpoint has
 a node and a port. The reserved node `workflow` supplies external inputs
@@ -37,10 +38,12 @@ and receives final outputs. Every step input and workflow output needs
 exactly one source. A source can supply several destinations.
 
 Formats must match across the edge. A destination that requires a
-fingerprint also requires the source to declare the same algorithm and
-profile version. The catalog defines which combinations are supported.
-For example, the sequence summary requests an order-independent FASTA
-fingerprint. The statistics table only needs the exact byte digest.
+fingerprint must receive the same algorithm and profile version from its
+source. Every step output gets a fingerprint. When the port omits a profile,
+Stemma uses `structural` version 1 for that format. The catalog defines
+which combinations are supported. The sequence summary requests an
+order-independent FASTA fingerprint and uses the default for its CSV table
+and JSON summary.
 
 Inspect the evaluated definition from the repository root.
 
@@ -48,35 +51,32 @@ Inspect the evaluated definition from the repository root.
 pkl eval -f json examples/workflow.pkl
 ```
 
-### Handoff to the orchestrator
+## Running a workflow
 
-The Swift entry point `try await WorkflowDefinition.load(path:)` evaluates
-the module and checks its ports, connections and dependencies. It returns
-the validated graph. The future orchestrator will receive that graph,
-bindings from workflow input names to registered artifacts, and executable
-bindings keyed by step name.
+Create one `WorkflowOrchestrator` per workflow. Its initializer loads and
+validates the Pkl module. Supply a `WorkflowStepExecutor` and implementations
+of `WorkflowUploads` and `WorkflowArtifacts`. Stemma's `ArtifactUploads`
+and `ArtifactCatalog` implement the latter two protocols. The catalog
+requires a running fingerprint dispatcher.
 
-The run record will associate each produced file with its step and output
-port. Record the artifact ID, byte count, SHA-256 and any fingerprint
-reference once per output. In the example, both `stats.data` and
-`report.data` consume the artifact produced at `clean.data`. Each consumer
-links its input to that same output record. Baseline verification compares
-the SHA-256 of corresponding outputs even when their structural fingerprints
-match.
+Call `run(inputs:)` with a registered artifact ID for each workflow input.
+Each invocation has its own run ID and returns an in-memory `WorkflowRun`.
+The Pkl file declares the policy. The run records the evidence.
 
-## From a workflow to a result
-
-Imagine an experiment that cleans a dataset, calculates statistics and
-produces a report. The statistics step takes the cleaned dataset as input.
-The report depends on the statistics. Those connections tell the executor
-which steps must finish before the next one can start.
-
-When cleaning finishes, the executor will submit the output's SHA-256 and
-size to the catalog. The catalog will register a verified match immediately
-or request a direct upload. The run history will connect that artifact to
-the cleaning step, its input dataset, the script revision, the parameters
-and the execution environment. The statistics step will then receive the
-registered output through its named input.
+1. The orchestrator stages checked copies of each input before invoking
+   the executor. The executor receives the step name, VM declaration and
+   local file paths.
+2. The executor reports the SHA-256 and size of each output. The orchestrator
+   requests an upload grant and assigns the transfer to the executor on a
+   storage miss. It checks the completed registration against the reported
+   bytes. A reused blob still gets its own artifact ID.
+3. The orchestrator waits for a committed fingerprint reference bound to
+   those bytes. Only after every output passes does it assign handoffs to
+   the destinations. An upload or fingerprint failure stops the run.
+4. A handoff identifies both endpoints and carries the artifact handle and
+   fingerprint reference. Both `stats.data` and `report.data` receive the
+   same `clean.data` evidence. Before each consumer starts, the catalog
+   checks the pinned file's SHA-256 and size again during staging.
 
 Two runs can produce identical bytes from different scripts. Storage can
 share the bytes while the run history preserves both explanations. This

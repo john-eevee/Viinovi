@@ -77,7 +77,8 @@ extension WorkflowDefinition {
 
   private func checkCompatibility(_ edge: Edge, source: Port, target: Port) throws {
     guard source.format == target.format else { throw ValidationError.formatMismatch(edge) }
-    if let required = target.profile, required != source.profile {
+    let supplied = edge.source.node == "workflow" ? source.profile : source.outputProfile
+    if let required = target.profile, required != supplied {
       throw ValidationError.profileMismatch(edge)
     }
   }
@@ -94,7 +95,9 @@ extension WorkflowDefinition {
         guard !node.isEmpty, !name.isEmpty, !port.format.isEmpty else {
           throw ValidationError.invalidPort(endpoint)
         }
-        if let profile = port.profile, profile.specification == nil {
+        let profile =
+          direction == \.outputs && node != "workflow" ? port.outputProfile : port.profile
+        if let profile, profile.specification == nil {
           throw ValidationError.unsupportedProfile(endpoint)
         }
         result[endpoint] = port
