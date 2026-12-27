@@ -1,10 +1,44 @@
 import Configuration
 import PklSwift
 
+/// Server settings loaded from a Pkl module and environment variables.
+///
+/// When `STEMMA_CONFIG` is set, its value names a Pkl module that is evaluated and decoded
+/// into this type. Otherwise the defaults are port `8080` with storage disabled. The port
+/// may be overridden by `STEMMA_PORT`, which must contain an integer from 1 to 65535.
+/// Storage settings come only from Pkl; omit `storage` or set it to `null` to disable
+/// S3-backed uploads.
 struct ServerConfiguration: Decodable, Sendable {
+  /// TCP port on which the HTTP server listens.
+  ///
+  /// Defaults to `8080` when neither the Pkl module nor `STEMMA_PORT` supplies a value.
+  /// ``load(environment:)`` rejects values outside `1...65535`.
   let port: Int
+  /// Optional S3 storage settings decoded from the Pkl module's `storage` property.
+  ///
+  /// `nil` when storage is omitted or `null`, which disables direct artifact uploads and
+  /// the catalog-backed upload routes.
   let storage: S3Configuration?
 
+  /// Loads server settings from environment variables and an optional Pkl module.
+  ///
+  /// `STEMMA_CONFIG` names the Pkl module to evaluate. Evaluation allows only `file:` and
+  /// `pkl:` imports, allows no external resources, and times out after five seconds. If
+  /// `STEMMA_CONFIG` is unset, no module is evaluated and the resolved defaults are port
+  /// `8080` with `storage` set to `nil`. The module must decode into `ServerConfiguration`,
+  /// with an integer `port` and an optional `storage` object matching ``S3Configuration``.
+  ///
+  /// `STEMMA_PORT`, when present, overrides the port from the Pkl module or default. The
+  /// final port must be an integer in `1...65535`; storage settings are not overridden by
+  /// the environment.
+  ///
+  /// - Parameter environment: Environment dictionary to read configuration from, such as
+  ///   the process environment or a test fixture.
+  /// - Returns: The resolved configuration with the validated port and the Pkl-provided
+  ///   storage settings.
+  /// - Throws: ``ServerError/invalidPort`` when the resolved port is not an integer from 1
+  ///   to 65535, or any error raised while evaluating or decoding the Pkl module, such as a
+  ///   missing file, invalid schema or evaluation timeout.
   static func load(environment: [String: String]) async throws -> Self {
     let reader = ConfigReader(
       provider: EnvironmentVariablesProvider(environmentVariables: environment))
