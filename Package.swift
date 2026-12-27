@@ -18,6 +18,7 @@ let package = Package(
     .package(url: "https://github.com/apple/pkl-swift.git", from: "0.11.0"),
     .package(url: "https://github.com/apple/swift-configuration.git", from: "1.6.0"),
     .package(url: "https://github.com/apple/swift-log.git", from: "1.18.0"),
+    .package(url: "https://github.com/x-sheep/swift-property-based.git", from: "2.1.0"),
   ],
   targets: [
     .systemLibrary(
@@ -55,6 +56,7 @@ let package = Package(
         "Stemma",
         .product(name: "GRDB", package: "GRDB.swift"),
         .product(name: "HummingbirdTesting", package: "hummingbird"),
+        .product(name: "PropertyBased", package: "swift-property-based"),
       ]
     ),
   ]
