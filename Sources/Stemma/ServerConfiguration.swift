@@ -1,5 +1,14 @@
 import Configuration
+import Foundation
 import PklSwift
+
+#if !os(Windows)
+  #if canImport(Glibc)
+    import Glibc
+  #elseif canImport(Darwin)
+    import Darwin
+  #endif
+#endif
 
 /// Server settings loaded from a Pkl module and environment variables.
 ///
@@ -44,6 +53,7 @@ struct ServerConfiguration: Decodable, Sendable {
       provider: EnvironmentVariablesProvider(environmentVariables: environment))
     let defaults: Self
     if let path = reader.string(forKey: "stemma.config") {
+      configurePklExecutable()
       let options = EvaluatorOptions(
         allowedModules: ["file:", "pkl:"], allowedResources: [], timeout: .seconds(5))
       defaults = try await withEvaluator(options: options) { evaluator in
@@ -60,3 +70,26 @@ struct ServerConfiguration: Decodable, Sendable {
     return Self(port: port, storage: defaults.storage)
   }
 }
+
+#if !os(Windows)
+  /// Exposes the located `pkl` executable to PklSwift through `PKL_EXEC`.
+  ///
+  /// PklSwift 0.11.0 scans `PATH` with `contentsOfDirectory` and stops when it
+  /// encounters a missing directory, so a stale `PATH` entry prevents module
+  /// evaluation. Resolve the executable without listing directories and only set
+  /// `PKL_EXEC` when it is not already configured.
+  private func configurePklExecutable() {
+    guard ProcessInfo.processInfo.environment["PKL_EXEC"] == nil,
+      let path = ProcessInfo.processInfo.environment["PATH"]
+    else { return }
+    for directory in path.split(separator: ":", omittingEmptySubsequences: false) {
+      if directory.isEmpty { continue }
+      let candidate = String(directory) + "/pkl"
+      if candidate.contains(" ") { continue }
+      if FileManager.default.isExecutableFile(atPath: candidate) {
+        setenv("PKL_EXEC", candidate, 0)
+        return
+      }
+    }
+  }
+#endif
