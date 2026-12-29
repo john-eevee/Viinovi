@@ -25,14 +25,19 @@ private actor GraphServices: WorkflowStepExecutor, WorkflowUploads, WorkflowArti
   }
 
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM, inputs: [String: URL]
-  ) throws -> [String: ArtifactUpload] {
+    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
+    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+  ) throws -> PortFiles<ArtifactUpload> {
     calls.append(step)
-    for url in inputs.values { #expect(try Data(contentsOf: url) == bytes) }
+    for input in inputs.values.flatMap(\.values) {
+      #expect(try Data(contentsOf: input.url) == bytes)
+    }
     let upload = ArtifactUpload(
       sha256: Data(SHA256.hash(data: bytes)), byteCount: UInt64(bytes.count), originalName: nil)
-    return ["left": upload, "right": upload]
+    return ["left": ["a.json": upload, "b.json": upload], "right": ["right": upload]]
   }
+
+  func release(runID: UUID, step: String) {}
 
   func begin(_ upload: ArtifactUpload) throws -> UploadGrant {
     if failSecond == .upload && records.count == 1 { throw TestFailure.unavailable }
@@ -48,7 +53,7 @@ private actor GraphServices: WorkflowStepExecutor, WorkflowUploads, WorkflowArti
   func complete(_ id: ArtifactID) throws -> ArtifactID { throw TestFailure.unavailable }
 
   func transfer(
-    _ grant: UploadGrant, runID: UUID, for output: Endpoint
+    _ grant: UploadGrant, runID: UUID, for output: Endpoint, filename: String
   ) throws {
     throw TestFailure.unavailable
   }
@@ -125,7 +130,7 @@ struct WorkflowPropertyTests {
         ["\(name)"] {
           microVM = "vm"
           inputs { \(inputs) }
-          outputs { ["left"] = file; ["right"] = file }
+          outputs { ["left"] = (file) { glob = "*.json" }; ["right"] = file }
         }
         """
     }
@@ -165,11 +170,11 @@ struct WorkflowPropertyTests {
         let calls = await services.calls
         #expect(calls.count == choices.count + 1)
         #expect(Set(calls).count == calls.count)
-        #expect(await services.fingerprints == 2 * calls.count)
-        let outputs = result.steps.values.flatMap { $0.outputs.values }
-        #expect(Set(outputs.map(\.handle.id)).count == 2 * calls.count)
+        #expect(await services.fingerprints == 3 * calls.count)
+        let outputs = result.steps.values.flatMap { $0.outputs.values }.flatMap(\.values)
+        #expect(Set(outputs.map(\.handle.id)).count == 3 * calls.count)
         #expect(Set(outputs.map(\.handle.blob.digest)).count == 1)
-        #expect(Set(outputs.compactMap(\.fingerprint)).count == 2 * calls.count)
+        #expect(Set(outputs.compactMap(\.fingerprint)).count == 3 * calls.count)
         for edge in edges {
           let producer = try #require(calls.firstIndex(of: edge.source.node))
           let consumer = try #require(calls.firstIndex(of: edge.destination.node))
@@ -180,7 +185,7 @@ struct WorkflowPropertyTests {
           #expect(
             handoff
               == WorkflowHandoff(
-                source: edge.source, destination: edge.destination, file: file))
+                source: edge.source, destination: edge.destination, files: file))
         }
       }
     }

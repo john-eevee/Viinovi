@@ -13,7 +13,7 @@ local sequences = new Port {
 
 local statistics = new Port { format = "csv" }
 
-inputs { ["raw"] = sequences }
+inputs { ["raw"] = (sequences) { glob = "*.fa" } }
 outputs { ["summary"] { format = "json" } }
 
 microVMs {
@@ -24,12 +24,12 @@ microVMs {
 steps {
   ["clean"] {
     microVM = "analysis"
-    inputs { ["raw"] = sequences }
-    outputs { ["data"] = sequences }
+    inputs { ["raw"] = (sequences) { glob = "raw/*.fa" } }
+    outputs { ["data"] = (sequences) { glob = "reads/*.fa" } }
   }
   ["stats"] {
     microVM = "analysis"
-    inputs { ["data"] = sequences }
+    inputs { ["data"] = (sequences) { glob = "samples/*.fa" } }
     outputs { ["table"] = statistics }
   }
   ["report"] {
@@ -38,7 +38,7 @@ steps {
       ["data"] = sequences
       ["table"] = statistics
     }
-    outputs { ["summary"] { format = "json" } }
+    outputs { ["summary"] { format = "json"; glob = "results/*.json" } }
   }
 }
 

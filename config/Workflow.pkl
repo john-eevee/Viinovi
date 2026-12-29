@@ -12,10 +12,12 @@ class Fingerprint {
   schemaVersion: Int(isBetween(1, 4294967295)) = 1
 }
 
-/// Each port carries one file. The fingerprint uses the port's format.
+/// A port carries one or more files. Each file uses the port's fingerprint profile.
 class Port {
   format: String(!isEmpty)
   fingerprint: Fingerprint? = null
+  /// Relative to the step's input or output directory.
+  glob: String(!isBlank)? = null
 }
 
 typealias Ports = Mapping<String(!isEmpty), Port>

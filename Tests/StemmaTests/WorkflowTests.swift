@@ -37,6 +37,7 @@ struct WorkflowTests {
           format: "fasta", algorithm: "order-independent", schemaVersion: 1))
     #expect(workflow.outputs["summary"]?.format == "json")
     #expect(workflow.steps["report"]?.inputs["table"]?.format == "csv")
+    #expect(workflow.steps["report"]?.outputs["summary"]?.glob == "results/*.json")
     #expect(
       workflow.edges == [
         edge("workflow", "raw", "clean", "raw"),
@@ -147,6 +148,25 @@ struct WorkflowTests {
       microVMs: microVMs,
       steps: ["workflow": .init(microVM: "analysis", inputs: [:], outputs: [:])], edges: [])
     #expect(throws: ValidationError.reservedStep) { try workflow.validate() }
+  }
+
+  @Test func validatesFileSelectorsBeforeExecution() {
+    let invalid = Port(format: "json", fingerprint: nil, glob: "../outside.json")
+    let step = WorkflowDefinition.Step(microVM: "analysis", inputs: [:], outputs: ["data": invalid])
+    let workflow = WorkflowDefinition(
+      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      steps: ["clean": step], edges: [])
+    #expect(throws: ValidationError.invalidSelector(Endpoint(node: "clean", port: "data"))) {
+      try workflow.validate()
+    }
+    let input = WorkflowDefinition.Step(
+      microVM: "analysis", inputs: ["../data": file], outputs: [:])
+    let unsafe = WorkflowDefinition(
+      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      steps: ["clean": input], edges: [])
+    #expect(throws: ValidationError.invalidSelector(Endpoint(node: "clean", port: "../data"))) {
+      try unsafe.validate()
+    }
   }
 
   @Test func reportsOnlyStepsInTheCycle() {

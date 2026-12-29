@@ -16,6 +16,13 @@ struct WorkflowDefinition: Decodable, Sendable {
   struct Port: Decodable, Sendable {
     let format: String
     let fingerprint: Fingerprint?
+    let glob: String?
+
+    init(format: String, fingerprint: Fingerprint?, glob: String? = nil) {
+      self.format = format
+      self.fingerprint = fingerprint
+      self.glob = glob
+    }
 
     var profile: FingerprintProfile? {
       fingerprint.map {

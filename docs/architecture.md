@@ -22,7 +22,7 @@ Start with the [sequence summary example](../examples/workflow.pkl). It
 amends the [Pkl workflow schema](../config/Workflow.pkl) and gives the
 workflow a stable ID, name and optional description. Version 1 describes
 an acyclic graph. Each key in `steps` is a unique step name. Edges use
-that name to identify the node. Each named port carries one required file.
+that name to identify the node. Each named port carries one or more files.
 
 Declare at least one environment in `microVMs`. Each entry takes exactly one
 path, either `image` for an existing VM image or `build` for an external
@@ -59,13 +59,12 @@ of `WorkflowUploads` and `WorkflowArtifacts`. Stemma's `ArtifactUploads`
 and `ArtifactCatalog` implement the latter two protocols. The catalog
 requires a running fingerprint dispatcher.
 
-Call `run(inputs:)` with a registered artifact ID for each workflow input.
-Each invocation has its own run ID and returns an in-memory `WorkflowRun`.
-The Pkl file declares the policy. The run records the evidence.
+Each call to `run(inputs:)` takes registered artifact IDs grouped by port
+and filename. It returns an in-memory `WorkflowRun` with its own run ID.
 
 1. The orchestrator stages checked copies of each input before invoking
    the executor. The executor receives the step name, VM declaration and
-   local file paths.
+   checked input paths with their artifact handles, and named output selectors.
 2. The executor reports the SHA-256 and size of each output. The orchestrator
    requests an upload grant and assigns the transfer to the executor on a
    storage miss. It checks the completed registration against the reported
@@ -74,14 +73,110 @@ The Pkl file declares the policy. The run records the evidence.
    those bytes. Only after every output passes does it assign handoffs to
    the destinations. An upload or fingerprint failure stops the run.
 4. A handoff identifies both endpoints and carries the artifact handle and
-   fingerprint reference. Both `stats.data` and `report.data` receive the
-   same `clean.data` evidence. Before each consumer starts, the catalog
-   checks the pinned file's SHA-256 and size again during staging.
+   fingerprint reference for every filename. Both `stats.data` and
+   `report.data` receive the same `clean.data` evidence. Before each consumer
+   starts, the catalog checks every pinned file's SHA-256 and size again.
 
 Two runs can produce identical bytes from different scripts. Storage can
 share the bytes while the run history preserves both explanations. This
 distinction matters when a researcher asks why a result appeared or whether
 a previous computation can be reused.
+
+## Multi-file inputs and outputs
+
+In the [sequence summary workflow](../examples/workflow.pkl), the
+`workflow.raw` port accepts FASTA filenames matching `*.fa`. Given an
+orchestrator and two registered artifact IDs, bind both files to that port.
+
+```swift
+let run = try await orchestrator.run(inputs: [
+  "raw": ["a.fa": firstID, "b.fa": secondID]
+])
+```
+
+Use basenames as keys. The workflow input glob checks every supplied name.
+An empty binding or a name that fails the pattern stops the run.
+
+The `clean` step reads both files and writes its results under
+`/stemma/out/reads/`. Its output glob collects every matching file.
+If `clean` produces `a.fa` and `b.fa`, the two consumers receive the
+same artifacts at different guest paths.
+
+| Port | Pkl glob | Guest paths |
+| --- | --- | --- |
+| `clean.raw` | `raw/*.fa` | `/stemma/in/raw/a.fa`, `/stemma/in/raw/b.fa` |
+| `clean.data` | `reads/*.fa` | `/stemma/out/reads/a.fa`, `/stemma/out/reads/b.fa` |
+| `stats.data` | `samples/*.fa` | `/stemma/in/samples/a.fa`, `/stemma/in/samples/b.fa` |
+| `report.data` | Omitted | `/stemma/in/data/a.fa`, `/stemma/in/data/b.fa` |
+
+Each file has its own artifact ID, SHA-256, size and fingerprint reference.
+To trace `b.fa`, compare the producer's output with the consumer's handoff.
+
+```swift
+let produced = run.steps["clean"]?.outputs["data"]?["b.fa"]
+let received = run.steps["stats"]?.inputs["data"]?.files["b.fa"]
+```
+
+The orchestrator releases both handoffs only after every output has been
+registered and fingerprinted. If fingerprinting `b.fa` fails, neither
+consumer starts, even if `a.fa` succeeded.
+
+### Glob rules
+
+- Use relative paths with literal directories. In the final filename,
+  `*` matches zero or more characters and `?` matches one. Matching is
+  case-sensitive. Absolute paths, `.`, `..`, empty components and `**`
+  are invalid.
+- An input glob sets the guest directory and requires every incoming
+  basename to match. Without one, a single file appears at
+  `/stemma/in/<port>` and multiple files at `/stemma/in/<port>/<filename>`.
+  Conflicting input paths stop the step before launch.
+- An output glob selects one or more regular files. Without one, the
+  executor looks for the literal port name in `/stemma/out`. The host
+  rejects empty matches, links and overlapping selections before upload.
+  Unrelated files stay private to the workspace.
+
+## MicroVM file exchange
+
+Pass a `VirtioFSExecutor` to the orchestrator to run steps on Linux x86-64.
+Give it an existing private workspace directory, a `VMImageResolver`, a
+`QEMUVirtioFSLauncher` and the same `ArtifactUploads` instance used by the
+orchestrator. The resolver maps each image or external build declaration to a
+prepared raw disk or a kernel and initramfs. QEMU uses a temporary writable
+overlay for raw disks. The launcher requires KVM, QEMU and a `virtiofsd`
+that supports `--readonly` and namespace isolation.
+
+Each step gets fresh shares. The executor copies each input into
+`/stemma/in` and checks its SHA-256 and size against the handoff.
+The host daemon exports that share read-only. The guest writes results
+under `/stemma/out`. Install the [guest agent](../scripts/stemma-guest.sh)
+in the image and run it as root after mounting devtmpfs. It reads the step
+name from the virtio-serial port, mounts both shares, invokes
+`/usr/local/bin/stemma-step` with the name as its sole argument and sends
+the exit status back. The guest must power off after the agent exits.
+
+The host collects outputs after the VM and both daemons stop. The executor
+keeps the selected bytes through publication and releases the workspace
+on success, reuse, failure or cancellation.
+
+### Real guest smoke test
+
+From the repository root, build the test initramfs with a static BusyBox
+that includes mount and poweroff. Use a Linux kernel with devtmpfs,
+virtio PCI, virtio console, FUSE and virtiofs built in. Set these paths
+to the local binaries and kernel before running the test.
+
+```sh
+BUSYBOX=/usr/bin/busybox sh scripts/prepare-virtiofs-smoke.sh
+STEMMA_VIRTIOFS_SMOKE=1 \
+  STEMMA_VM_KERNEL=/path/to/vmlinuz \
+  STEMMA_VIRTIOFSD=/usr/lib/virtiofsd \
+  swift test --force-resolved-versions --filter virtioFSSmoke
+```
+
+The test uses three KVM guests and a test object store. It checks that
+the input share rejects writes, both consumers receive the original bytes
+and the dynamically named JSON output reaches the catalog with a fingerprint.
 
 ## Storing and checking an artifact
 

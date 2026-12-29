@@ -9,24 +9,25 @@ struct WorkflowFile: Equatable, Sendable {
 struct WorkflowHandoff: Equatable, Sendable {
   let source: WorkflowDefinition.Endpoint
   let destination: WorkflowDefinition.Endpoint
-  let file: WorkflowFile
+  let files: [String: WorkflowFile]
 }
 
 struct WorkflowRun: Sendable {
   struct Step: Sendable {
     let inputs: [String: WorkflowHandoff]
-    let outputs: [String: WorkflowFile]
+    let outputs: PortFiles<WorkflowFile>
   }
 
   let id: UUID
   let workflowID: String
-  let inputs: [String: WorkflowFile]
+  let inputs: PortFiles<WorkflowFile>
   let steps: [String: Step]
   let outputs: [String: WorkflowHandoff]
 }
 
 enum WorkflowError: Error, Equatable {
   case inputNames
+  case invalidFiles(WorkflowDefinition.Endpoint)
   case outputNames(step: String)
   case missingDependency
   case invalidArtifact(WorkflowDefinition.Endpoint)
@@ -52,22 +53,21 @@ struct WorkflowOrchestrator: Sendable {
     self.executor = executor
   }
 
-  func run(inputs: [String: ArtifactID]) async throws -> WorkflowRun {
-    guard Set(inputs.keys) == Set(workflow.inputs.keys) else { throw WorkflowError.inputNames }
+  func run(inputs: PortFiles<ArtifactID>) async throws -> WorkflowRun {
     let runID = UUID()
     let outgoing = Dictionary(grouping: workflow.edges, by: \.source)
     var handoffs: [String: [String: WorkflowHandoff]] = [:]
-    var initial: [String: WorkflowFile] = [:]
+    let initial = try await bindInputs(inputs)
     var completed: [String: WorkflowRun.Step] = [:]
     var ready = workflow.steps.keys.filter { workflow.steps[$0]?.inputs.isEmpty == true }
 
-    func assign(_ files: [String: WorkflowFile], from node: String) {
-      for (port, file) in files {
+    func assign(_ files: PortFiles<WorkflowFile>, from node: String) {
+      for (port, members) in files {
         let source = Endpoint(node: node, port: port)
         for edge in outgoing[source] ?? [] {
           let target = edge.destination.node
           handoffs[target, default: [:]][edge.destination.port] =
-            WorkflowHandoff(source: source, destination: edge.destination, file: file)
+            WorkflowHandoff(source: source, destination: edge.destination, files: members)
           if let step = workflow.steps[target], handoffs[target]?.count == step.inputs.count {
             ready.append(target)
           }
@@ -75,11 +75,6 @@ struct WorkflowOrchestrator: Sendable {
       }
     }
 
-    for (name, port) in workflow.inputs {
-      guard let id = inputs[name] else { throw WorkflowError.inputNames }
-      initial[name] = try await evidence(
-        id, profile: port.profile, at: Endpoint(node: "workflow", port: name))
-    }
     assign(initial, from: "workflow")
 
     while let name = ready.popLast() {
@@ -87,58 +82,131 @@ struct WorkflowOrchestrator: Sendable {
       guard let step = workflow.steps[name] else { throw WorkflowError.missingDependency }
       let incoming = handoffs[name, default: [:]]
       let produced = try await execute(runID: runID, name: name, step: step, inputs: incoming)
-      let outputs = try await publish(produced, runID: runID, step: name, ports: step.outputs)
+      let outputs: PortFiles<WorkflowFile>
+      do {
+        outputs = try await publish(produced, runID: runID, step: name, ports: step.outputs)
+      } catch {
+        try await executor.release(runID: runID, step: name)
+        throw error
+      }
+      try await executor.release(runID: runID, step: name)
       try Task.checkCancellation()
       // Publish the whole step together, including fan-out, only after every output succeeds.
       completed[name] = WorkflowRun.Step(inputs: incoming, outputs: outputs)
       assign(outputs, from: name)
     }
     guard completed.count == workflow.steps.count else { throw WorkflowError.missingDependency }
+    for (name, port) in workflow.outputs {
+      let endpoint = Endpoint(node: "workflow", port: name)
+      guard let members = handoffs["workflow"]?[name]?.files else {
+        throw WorkflowError.missingDependency
+      }
+      try validateNames(members.keys, port: port, at: endpoint)
+    }
     return WorkflowRun(
       id: runID, workflowID: workflow.header.id, inputs: initial, steps: completed,
       outputs: handoffs["workflow", default: [:]])
   }
 
+  private func bindInputs(_ inputs: PortFiles<ArtifactID>) async throws -> PortFiles<WorkflowFile> {
+    guard Set(inputs.keys) == Set(workflow.inputs.keys) else { throw WorkflowError.inputNames }
+    var initial: PortFiles<WorkflowFile> = [:]
+    for (name, port) in workflow.inputs {
+      let endpoint = Endpoint(node: "workflow", port: name)
+      guard let members = inputs[name] else { throw WorkflowError.inputNames }
+      try validateNames(members.keys, port: port, at: endpoint)
+      for (filename, id) in members {
+        initial[name, default: [:]][filename] = try await evidence(
+          id, profile: port.profile, at: endpoint)
+      }
+    }
+    return initial
+  }
+
   private func execute(
     runID: UUID, name: String, step: WorkflowDefinition.Step, inputs: [String: WorkflowHandoff]
-  ) async throws -> [String: ArtifactUpload] {
+  ) async throws -> PortFiles<ArtifactUpload> {
     guard let microVM = workflow.microVMs[step.microVM] else {
       throw WorkflowDefinition.ValidationError.unknownMicroVM(step: name, name: step.microVM)
     }
-    var staged: [String: StagedArtifact] = [:]
+    var staged: [StagedArtifact] = []
+    var files: PortFiles<WorkflowInput> = [:]
+    var selectors: [String: OutputSelector] = [:]
     defer {
-      for file in staged.values { try? file.discard() }
+      for file in staged { try? file.discard() }
     }
     for (port, handoff) in inputs {
-      staged[port] = try await artifacts.fetch(handoff.file.handle.id)
+      guard let declaration = step.inputs[port] else { throw WorkflowError.inputNames }
+      let selector = try validateNames(
+        handoff.files.keys, port: declaration, at: handoff.destination)
+      for (filename, member) in handoff.files {
+        let file = try await artifacts.fetch(member.handle.id)
+        staged.append(file)
+        let path =
+          selector?.relativePath(for: filename)
+          ?? (handoff.files.count == 1 ? port : "\(port)/\(filename)")
+        files[port, default: [:]][filename] = WorkflowInput(
+          url: file.fileURL, handle: member.handle, relativePath: path)
+      }
+    }
+    for (port, declaration) in step.outputs {
+      guard let selector = OutputSelector(port: port, glob: declaration.glob) else {
+        throw WorkflowDefinition.ValidationError.invalidSelector(Endpoint(node: name, port: port))
+      }
+      selectors[port] = selector
     }
     try Task.checkCancellation()
     return try await executor.execute(
-      runID: runID, step: name, microVM: microVM, inputs: staged.mapValues(\.fileURL))
+      runID: runID, step: name, microVM: microVM, inputs: files, outputs: selectors)
+  }
+
+  @discardableResult
+  private func validateNames(
+    _ names: some Collection<String>, port: WorkflowDefinition.Port, at endpoint: Endpoint
+  ) throws -> OutputSelector? {
+    guard !names.isEmpty, names.allSatisfy(OutputSelector.isSafeName) else {
+      throw WorkflowError.invalidFiles(endpoint)
+    }
+    guard let glob = port.glob else { return nil }
+    guard let selector = OutputSelector(port: endpoint.port, glob: glob),
+      names.allSatisfy(selector.matches)
+    else { throw WorkflowError.invalidFiles(endpoint) }
+    return selector
   }
 
   private func publish(
-    _ files: [String: ArtifactUpload], runID: UUID, step: String,
+    _ files: PortFiles<ArtifactUpload>, runID: UUID, step: String,
     ports: [String: WorkflowDefinition.Port]
-  ) async throws -> [String: WorkflowFile] {
+  ) async throws -> PortFiles<WorkflowFile> {
     guard Set(files.keys) == Set(ports.keys) else { throw WorkflowError.outputNames(step: step) }
-    var outputs: [String: WorkflowFile] = [:]
-    for (name, upload) in files {
-      guard let port = ports[name] else { throw WorkflowError.outputNames(step: step) }
-      try Task.checkCancellation()
+    var outputs: PortFiles<WorkflowFile> = [:]
+    for (name, port) in ports {
       let endpoint = Endpoint(node: step, port: name)
-      let grant = try await uploads.begin(upload)
-      let id = ArtifactID(grant.uploadID)
-      switch grant {
-      case .reused: break
-      case .single, .multipart:
-        try await executor.transfer(grant, runID: runID, for: endpoint)
-        guard try await uploads.complete(id) == id else {
-          throw WorkflowError.invalidArtifact(endpoint)
+      guard let members = files[name], port.glob != nil || members.count == 1,
+        members.values.allSatisfy(\.isValid)
+      else { throw WorkflowError.invalidFiles(endpoint) }
+      try validateNames(members.keys, port: port, at: endpoint)
+    }
+    for (name, members) in files {
+      guard let port = ports[name] else { throw WorkflowError.outputNames(step: step) }
+      let endpoint = Endpoint(node: step, port: name)
+      for filename in members.keys.sorted() {
+        guard let upload = members[filename] else { throw WorkflowError.invalidFiles(endpoint) }
+        try Task.checkCancellation()
+        let grant = try await uploads.begin(upload)
+        let id = ArtifactID(grant.uploadID)
+        switch grant {
+        case .reused: break
+        case .single, .multipart:
+          try await executor.transfer(grant, runID: runID, for: endpoint, filename: filename)
+          guard try await uploads.complete(id) == id else {
+            throw WorkflowError.invalidArtifact(endpoint)
+          }
         }
+        let file = try await evidence(
+          id, profile: port.outputProfile, at: endpoint, expected: upload)
+        outputs[name, default: [:]][filename] = file
       }
-      let file = try await evidence(id, profile: port.outputProfile, at: endpoint, expected: upload)
-      outputs[name] = file
     }
     return outputs
   }

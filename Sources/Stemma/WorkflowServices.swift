@@ -1,16 +1,29 @@
 import Foundation
 
+/// Each port owns a nonempty set of files keyed by their basename.
+typealias PortFiles<Value> = [String: [String: Value]]
+
+struct WorkflowInput: Sendable {
+  let url: URL
+  let handle: ArtifactHandle
+  let relativePath: String
+}
+
 /// The executor owns the output files until their upload grants have been fulfilled.
 /// Run IDs isolate concurrent invocations of the same workflow.
 protocol WorkflowStepExecutor: Sendable {
   /// Input URLs are private, checked copies valid only for the duration of this call.
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM, inputs: [String: URL]
-  ) async throws -> [String: ArtifactUpload]
+    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
+    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+  ) async throws -> PortFiles<ArtifactUpload>
 
   func transfer(
-    _ grant: UploadGrant, runID: UUID, for output: WorkflowDefinition.Endpoint
+    _ grant: UploadGrant, runID: UUID, for output: WorkflowDefinition.Endpoint, filename: String
   ) async throws
+
+  /// Release the step's files after publication, including reuse and unsuccessful uploads.
+  func release(runID: UUID, step: String) async throws
 }
 
 protocol WorkflowUploads: Sendable {

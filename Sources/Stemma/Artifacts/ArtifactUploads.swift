@@ -150,6 +150,32 @@ struct ArtifactUploads: Sendable {
   }
 }
 
+extension ArtifactUploads: WorkflowFileTransfer {
+  func upload(_ file: URL, size: UInt64, grant: UploadGrant) async throws {
+    switch grant {
+    case .reused: return
+    case .single(let signed):
+      try await storage.putFile(
+        file, to: signed.url, headers: signed.headers, range: 0..<Int64(size))
+    case .multipart(let multipart):
+      let id = ArtifactID(multipart.uploadID)
+      do {
+        guard multipart.partCount > 0 else { throw UploadError.invalidState }
+        for number in 1...multipart.partCount {
+          try Task.checkCancellation()
+          let part = try await signPart(id, number: number)
+          let start = Int64(part.offset)
+          try await storage.putFile(
+            file, to: part.url, range: start..<(start + Int64(part.byteCount)))
+        }
+      } catch {
+        try? await abort(id)
+        throw error
+      }
+    }
+  }
+}
+
 extension ArtifactUploads: Service {
   func run() async throws {
     do {

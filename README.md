@@ -59,5 +59,6 @@ back to the first step where it appeared and inspect what changed there.
 | --- | --- |
 | [Contributing](CONTRIBUTING.md) | Development requirements, environment setup, issue reports and pull requests |
 | [Architecture](docs/architecture.md) | How workflows, execution, storage, provenance and verification fit together |
+| [Multi-file inputs and outputs](docs/architecture.md#multi-file-inputs-and-outputs) | How to bind files, declare globs and trace a handoff |
 | [Artifact Catalog](docs/artifact-catalog.md) | How Stemma identifies stored outputs and checks their integrity |
 | [License](LICENSE) | Free Use, No Resale License (FUNR) v1.0 |

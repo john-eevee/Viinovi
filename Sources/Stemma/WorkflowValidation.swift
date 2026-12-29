@@ -4,6 +4,7 @@ extension WorkflowDefinition {
     case reservedStep
     case unknownMicroVM(step: String, name: String)
     case invalidPort(Endpoint)
+    case invalidSelector(Endpoint)
     case unsupportedProfile(Endpoint)
     case unknownSource(Endpoint)
     case unknownDestination(Endpoint)
@@ -21,6 +22,7 @@ extension WorkflowDefinition {
       case .unknownMicroVM(let step, let name):
         "Step '\(step)' references unknown microVM '\(name)'"
       case .invalidPort(let port): "Expected nonempty node, port and format for \(port)"
+      case .invalidSelector(let port): "Invalid file name or glob for \(port)"
       case .unsupportedProfile(let port): "Unsupported fingerprint profile for \(port)"
       case .unknownSource(let port): "Unknown source \(port)"
       case .unknownDestination(let port): "Unknown destination \(port)"
@@ -95,8 +97,12 @@ extension WorkflowDefinition {
         guard !node.isEmpty, !name.isEmpty, !port.format.isEmpty else {
           throw ValidationError.invalidPort(endpoint)
         }
-        let profile =
-          direction == \.outputs && node != "workflow" ? port.outputProfile : port.profile
+        let isStepOutput = direction == \.outputs && node != "workflow"
+        guard OutputSelector.isSafeName(name), OutputSelector(port: name, glob: port.glob) != nil
+        else {
+          throw ValidationError.invalidSelector(endpoint)
+        }
+        let profile = isStepOutput ? port.outputProfile : port.profile
         if let profile, profile.specification == nil {
           throw ValidationError.unsupportedProfile(endpoint)
         }
