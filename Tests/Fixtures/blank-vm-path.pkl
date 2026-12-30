@@ -1,0 +1,3 @@
+amends "../../examples/workflow.pkl"
+
+microVMs { ["analysis"] { build = "  " } }

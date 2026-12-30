@@ -1,0 +1,68 @@
+module Workflow
+
+class Header {
+  schemaVersion: Int(this == 1) = 1
+  id: String(!isEmpty)
+  name: String(!isEmpty)
+  description: String? = null
+}
+
+class Fingerprint {
+  algorithm: String(!isEmpty)
+  schemaVersion: Int(isBetween(1, 4294967295)) = 1
+}
+
+/// A port carries one or more files. Each file uses the port's fingerprint profile.
+class Port {
+  format: String(!isEmpty)
+  fingerprint: Fingerprint? = null
+  /// Relative to the step's input or output directory.
+  glob: String(!isBlank)? = null
+}
+
+typealias Ports = Mapping<String(!isEmpty), Port>
+
+/// Supply exactly one path, to an existing image or an external build file.
+class MicroVM {
+  image: String(!isBlank)? = null
+  build: String(!isBlank)? = null
+}
+
+class Entrypoint {
+  /// Executable and arguments, passed without shell expansion.
+  command: List<String>(!isEmpty, !first.isBlank)? = null
+  /// A one-liner or multiline script, or a file relative to the workflow.
+  script: String(!isBlank)? = null
+  file: String(!isBlank)? = null
+  /// Guest executable for scripts. The default is /bin/sh -e.
+  interpreter: String(!isBlank)? = null
+}
+
+class Step {
+  microVM: String(!isBlank)
+  entrypoint: Entrypoint(
+    List(command, script, file).filter((value) -> value != null).length == 1,
+    command == null || interpreter == null
+  )
+  inputs: Ports
+  outputs: Ports
+}
+
+class Endpoint {
+  node: String(!isEmpty)
+  port: String(!isEmpty)
+}
+
+class Edge {
+  from: Endpoint
+  to: Endpoint
+}
+
+header: Header
+inputs: Ports
+outputs: Ports
+microVMs: Mapping<String(!isBlank), MicroVM((image != null) != (build != null))>(!isEmpty)
+
+/// The mapping key is the unique step name used by edge endpoints.
+steps: Mapping<String(!isBlank), Step>
+edges: Listing<Edge>

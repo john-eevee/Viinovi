@@ -1,0 +1,3 @@
+amends "../../examples/workflow.pkl"
+
+steps { ["clean"] { microVM = "missing" } }

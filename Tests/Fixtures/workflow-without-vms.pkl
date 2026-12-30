@@ -1,0 +1,14 @@
+amends "../../config/Workflow.pkl"
+
+header { id = "clean"; name = "Clean" }
+inputs {}
+outputs {}
+steps {
+  ["clean"] {
+    microVM = "analysis"
+    entrypoint { command = List("true") }
+    inputs {}
+    outputs {}
+  }
+}
+edges {}

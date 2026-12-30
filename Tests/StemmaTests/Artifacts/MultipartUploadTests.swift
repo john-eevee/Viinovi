@@ -52,6 +52,45 @@ private func listed(_ parts: String, marker: Int? = nil) -> HTTPClientResponse {
 
 @Suite("Resumable multipart uploads")
 struct MultipartUploadTests {
+  @Test func streamsOnlyTheSignedPartRanges() async throws {
+    let directory = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent(".build").appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let file = directory.appendingPathComponent("output")
+    let size: UInt64 = 64 * 1024 * 1024 + 1
+    try Data([1]).write(to: file)
+    let writer = try FileHandle(forWritingTo: file)
+    try writer.seek(toOffset: size - 1)
+    try writer.write(contentsOf: Data([2]))
+    try writer.close()
+    let storage = try backend { request in
+      #expect(request.method == .PUT)
+      let first = request.url.contains("partNumber=1")
+      var count = 0
+      var leading: UInt8?
+      for try await chunk in try #require(request.body) {
+        if count == 0 { leading = chunk.readableBytesView.first }
+        count += chunk.readableBytes
+      }
+      #expect(leading == (first ? 1 : 2))
+      #expect(count == (first ? Int(size) - 1 : 1))
+      return HTTPClientResponse(status: .ok)
+    }
+    let repository = try SQLiteArtifactRepository(path: ":memory:")
+    let uploads = ArtifactUploads(storage: storage, repository: repository)
+    let id = ArtifactID()
+    let request = ArtifactUpload(sha256: large.sha256, byteCount: size, originalName: nil)
+    try await repository.reserve(
+      PendingUpload(storage: storage.bucket.absoluteString, request: request, multipart: session),
+      id: id)
+    let grant = MultipartGrant(
+      uploadID: id.rawValue, partSize: size - 1, partCount: 2, uploadedParts: [], assembled: false)
+    try await uploads.upload(file, size: size, grant: .multipart(grant))
+  }
+
   @Test func boundariesAndPartRanges() async throws {
     let uploads = ArtifactUploads(
       storage: try backend { _ in initiated() },

@@ -1,9 +1,10 @@
 import AsyncHTTPClient
 import Crypto
 import Foundation
-import NIOFileSystem
 import NIOHTTP1
 import SotoSignerV4
+
+import _NIOFileSystem
 
 /// S3 objects are pinned by version ID. A key alone can change after a signed PUT.
 ///
@@ -75,6 +76,22 @@ struct S3ArtifactStorage: ArtifactStorage {
     return SignedUpload(
       uploadID: id.rawValue, url: signed, headers: headers, expiresInSeconds: ttl
     )
+  }
+
+  /// A signed grant already contains its authorization. Stream only the granted range.
+  func putFile(
+    _ file: URL, to url: URL, headers: [String: String] = [:], range: Range<Int64>
+  ) async throws {
+    try await FileSystem.shared.withFileHandle(
+      forReadingAt: FilePath(file.path), options: .init(followSymbolicLinks: false)
+    ) { handle in
+      var request = HTTPClientRequest(url: url.absoluteString)
+      request.method = .PUT
+      request.headers = HTTPHeaders(headers.map { ($0.key, $0.value) })
+      request.body = .stream(handle.readChunks(in: range), length: .known(Int64(range.count)))
+      let response = try await execute(request)
+      guard response.status == .ok else { throw S3Error.uploadMismatch }
+    }
   }
 
   /// Confirms a single-PUT upload and pins the observed object version.

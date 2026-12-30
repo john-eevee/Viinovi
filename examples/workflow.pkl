@@ -1,0 +1,76 @@
+amends "../config/Workflow.pkl"
+
+header {
+  id = "sequence-summary"
+  name = "Sequence summary"
+  description = "Clean a FASTA file and combine the sequences with their statistics."
+}
+
+local sequences = new Port {
+  format = "fasta"
+  fingerprint = new Fingerprint { algorithm = "order-independent" }
+}
+
+local statistics = new Port { format = "csv" }
+
+inputs { ["raw"] = (sequences) { glob = "*.fa" } }
+outputs { ["summary"] { format = "json" } }
+
+microVMs {
+  ["analysis"] { image = "images/analysis.img" }
+  ["reporting"] { build = "build/reporting.pkl" }
+}
+
+steps {
+  ["clean"] {
+    microVM = "analysis"
+    entrypoint { file = "clean.sh" }
+    inputs { ["raw"] = (sequences) { glob = "raw/*.fa" } }
+    outputs { ["data"] = (sequences) { glob = "reads/*.fa" } }
+  }
+  ["stats"] {
+    microVM = "analysis"
+    entrypoint { script = "awk 'BEGIN {print \"count\"} /^>/ {n++} END {print n+0}' /stemma/in/samples/*.fa > /stemma/out/table" }
+    inputs { ["data"] = (sequences) { glob = "samples/*.fa" } }
+    outputs { ["table"] = statistics }
+  }
+  ["report"] {
+    microVM = "reporting"
+    entrypoint {
+      script = """
+        mkdir -p /stemma/out/results
+        count=$(awk 'NR == 2 {print $1}' /stemma/in/table)
+        test "$count" = "$(grep -h -c '^>' /stemma/in/data/*.fa | awk '{sum += $1} END {print sum}')"
+        printf '{"count":%s}' "$count" > /stemma/out/results/summary-42.json
+        """
+    }
+    inputs {
+      ["data"] = sequences
+      ["table"] = statistics
+    }
+    outputs { ["summary"] { format = "json"; glob = "results/*.json" } }
+  }
+}
+
+edges {
+  new {
+    from { node = "workflow"; port = "raw" }
+    to { node = "clean"; port = "raw" }
+  }
+  new {
+    from { node = "clean"; port = "data" }
+    to { node = "stats"; port = "data" }
+  }
+  new {
+    from { node = "clean"; port = "data" }
+    to { node = "report"; port = "data" }
+  }
+  new {
+    from { node = "stats"; port = "table" }
+    to { node = "report"; port = "table" }
+  }
+  new {
+    from { node = "report"; port = "summary" }
+    to { node = "workflow"; port = "summary" }
+  }
+}

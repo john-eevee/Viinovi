@@ -1,0 +1,67 @@
+amends "../../config/Workflow.pkl"
+
+header { id = "alignment"; name = "Short-read alignment" }
+microVMs { ["tools"] { image = "virtiofs-alignment.cpio.gz" } }
+inputs {
+  ["reference"] { format = "fasta" }
+  ["reads"] { format = "fastq" }
+}
+outputs {
+  ["alignments"] { format = "sam" }
+  ["counts"] { format = "csv" }
+}
+
+steps {
+  ["align"] {
+    microVM = "tools"
+    entrypoint {
+      command = List(
+        "/bin/minimap2", "-ax", "sr", "-t", "1",
+        "-o", "/stemma/out/reads.sam", "/stemma/in/reference", "/stemma/in/reads"
+      )
+    }
+    inputs {
+      ["reference"] { format = "fasta" }
+      ["reads"] { format = "fastq" }
+    }
+    outputs { ["sam"] { format = "sam"; glob = "*.sam" } }
+  }
+  ["summarize"] {
+    microVM = "tools"
+    entrypoint {
+      script = """
+        awk -F '\t' '
+          /^@/ { next }
+          $3 == "*" { unmapped++; next }
+          { mapped++ }
+          END { print "mapped,unmapped"; print mapped+0 "," unmapped+0 }
+        ' /stemma/in/alignments/reads.sam > /stemma/out/counts
+        """
+    }
+    inputs { ["sam"] { format = "sam"; glob = "alignments/*.sam" } }
+    outputs { ["counts"] { format = "csv" } }
+  }
+}
+
+edges {
+  new {
+    from { node = "workflow"; port = "reference" }
+    to { node = "align"; port = "reference" }
+  }
+  new {
+    from { node = "workflow"; port = "reads" }
+    to { node = "align"; port = "reads" }
+  }
+  new {
+    from { node = "align"; port = "sam" }
+    to { node = "summarize"; port = "sam" }
+  }
+  new {
+    from { node = "align"; port = "sam" }
+    to { node = "workflow"; port = "alignments" }
+  }
+  new {
+    from { node = "summarize"; port = "counts" }
+    to { node = "workflow"; port = "counts" }
+  }
+}
