@@ -25,11 +25,11 @@ run = "swift package resolve"
 
 [tasks.fingerprint]
 description = "Build the vendored Rust static library for debug builds and tests"
-run = "cargo build --locked --lib --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+run = "cargo build --locked --lib --no-default-features --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
 
 [tasks.fingerprint-release]
 description = "Build the optimized Rust static library"
-run = "cargo build --locked --lib --release --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+run = "cargo build --locked --lib --no-default-features --release --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
 
 [tasks.build]
 depends = ["fingerprint"]
