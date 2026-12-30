@@ -39,6 +39,7 @@ enum WorkflowError: Error, Equatable {
 struct WorkflowOrchestrator: Sendable {
   private typealias Endpoint = WorkflowDefinition.Endpoint
   private let workflow: WorkflowDefinition
+  private let programs: [String: GuestProgram]
   private let artifacts: any WorkflowArtifacts
   private let uploads: any WorkflowUploads
   private let executor: any WorkflowStepExecutor
@@ -47,7 +48,14 @@ struct WorkflowOrchestrator: Sendable {
     path: String, artifacts: any WorkflowArtifacts, uploads: any WorkflowUploads,
     executor: any WorkflowStepExecutor
   ) async throws {
-    workflow = try await WorkflowDefinition.load(path: path)
+    let definition = try await WorkflowDefinition.load(path: path)
+    let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+    var resolved: [String: GuestProgram] = [:]
+    for (name, step) in definition.steps {
+      resolved[name] = try await step.entrypoint.resolve(in: directory, step: name)
+    }
+    workflow = definition
+    programs = resolved
     self.artifacts = artifacts
     self.uploads = uploads
     self.executor = executor
@@ -129,6 +137,9 @@ struct WorkflowOrchestrator: Sendable {
     guard let microVM = workflow.microVMs[step.microVM] else {
       throw WorkflowDefinition.ValidationError.unknownMicroVM(step: name, name: step.microVM)
     }
+    guard let program = programs[name] else {
+      throw WorkflowDefinition.ValidationError.invalidEntrypoint(name)
+    }
     var staged: [StagedArtifact] = []
     var files: PortFiles<WorkflowInput> = [:]
     var selectors: [String: OutputSelector] = [:]
@@ -156,8 +167,8 @@ struct WorkflowOrchestrator: Sendable {
       selectors[port] = selector
     }
     try Task.checkCancellation()
-    return try await executor.execute(
-      runID: runID, step: name, microVM: microVM, inputs: files, outputs: selectors)
+    let invocation = StepInvocation(runID: runID, step: name, microVM: microVM, program: program)
+    return try await executor.execute(invocation, inputs: files, outputs: selectors)
   }
 
   @discardableResult

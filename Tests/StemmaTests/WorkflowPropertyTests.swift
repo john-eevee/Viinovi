@@ -25,10 +25,11 @@ private actor GraphServices: WorkflowStepExecutor, WorkflowUploads, WorkflowArti
   }
 
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
-    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+    _ invocation: StepInvocation, inputs: PortFiles<WorkflowInput>,
+    outputs: [String: OutputSelector]
   ) throws -> PortFiles<ArtifactUpload> {
-    calls.append(step)
+    calls.append(invocation.step)
+    #expect(invocation.program == .command(["true"]))
     for input in inputs.values.flatMap(\.values) {
       #expect(try Data(contentsOf: input.url) == bytes)
     }
@@ -129,6 +130,7 @@ struct WorkflowPropertyTests {
       return """
         ["\(name)"] {
           microVM = "vm"
+          entrypoint { command = List("true") }
           inputs { \(inputs) }
           outputs { ["left"] = (file) { glob = "*.json" }; ["right"] = file }
         }

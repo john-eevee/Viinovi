@@ -5,7 +5,7 @@ import Testing
 
 @testable import Stemma
 
-private struct PreparedImage: VMImageResolver {
+struct PreparedImage: VMImageResolver {
   let image: BootImage
 
   func resolve(_ source: WorkflowDefinition.MicroVM) -> BootImage { image }
@@ -59,21 +59,21 @@ private actor SequenceExecutor: WorkflowStepExecutor {
   }
 
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
-    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+    _ invocation: StepInvocation, inputs: PortFiles<WorkflowInput>,
+    outputs: [String: OutputSelector]
   ) throws -> PortFiles<ArtifactUpload> {
-    calls.append(step)
+    calls.append(invocation.step)
     staged.append(contentsOf: inputs.values.flatMap(\.values).map(\.url))
     let bytes = try inputs.mapValues { try Data(contentsOf: #require($0.values.first).url) }
-    switch step {
+    switch invocation.step {
     case "clean":
-      #expect(microVM == .image("images/analysis.img"))
+      #expect(invocation.microVM == .image("images/analysis.img"))
       return ["data": ["clean.fa": upload(cleaned)]]
     case "stats":
       #expect(bytes == ["data": cleaned])
       return ["table": ["table": upload(table)]]
     case "report":
-      #expect(microVM == .build("build/reporting.pkl"))
+      #expect(invocation.microVM == .build("build/reporting.pkl"))
       #expect(bytes == ["data": cleaned, "table": table])
       return ["summary": ["summary.json": upload(summary)]]
     default: throw TestFailure.unavailable
@@ -312,7 +312,7 @@ struct WorkflowOrchestratorTests {
       #expect(result.steps["stats"]?.inputs["data"]?.files == cleaned)
       #expect(result.steps["report"]?.inputs["data"]?.files == cleaned)
       let summary = try #require(result.outputs["summary"]?.files["summary-42.json"])
-      #expect(await bucket.objects[summary.handle.blob.location.key] == Data(#"{"count":1}"#.utf8))
+      #expect(await bucket.objects[summary.handle.blob.location.key] == Data(#"{"count":2}"#.utf8))
       #expect(summary.fingerprint != nil)
     }
   #endif

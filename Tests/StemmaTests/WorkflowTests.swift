@@ -31,6 +31,9 @@ struct WorkflowTests {
     #expect(workflow.steps["clean"]?.microVM == "analysis")
     #expect(workflow.steps["stats"]?.microVM == "analysis")
     #expect(workflow.steps["report"]?.microVM == "reporting")
+    #expect(workflow.steps["clean"]?.entrypoint.file == "clean.sh")
+    #expect(workflow.steps["stats"]?.entrypoint.script?.contains("\n") == false)
+    #expect(workflow.steps["report"]?.entrypoint.script?.contains("\n") == true)
     #expect(
       workflow.inputs["raw"]?.profile
         == FingerprintProfile(
@@ -75,6 +78,40 @@ struct WorkflowTests {
     }
   }
 
+  @Test func rejectsInvalidEntrypoints() throws {
+    let invalid: [WorkflowDefinition.Entrypoint] = [
+      .init(), .init(command: []), .init(command: [" "]), .init(command: ["echo", "a\0b"]),
+      .init(script: " "), .init(script: "echo hi", file: "clean.sh"),
+      .init(file: "../clean.sh"), .init(file: "/tmp/clean.sh"),
+      .init(command: ["echo"], interpreter: "/bin/sh"),
+    ]
+    for entrypoint in invalid {
+      let step = WorkflowDefinition.Step(
+        microVM: "analysis", entrypoint: entrypoint, inputs: [:], outputs: [:])
+      let workflow = WorkflowDefinition(
+        header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+        steps: ["clean": step], edges: [])
+      #expect(throws: ValidationError.invalidEntrypoint("clean")) { try workflow.validate() }
+    }
+  }
+
+  @Test func resolvesScriptFilesWithinWorkflowDirectory() async throws {
+    let entry = WorkflowDefinition.Entrypoint(file: "examples/clean.sh", interpreter: "/bin/bash")
+    let program = try await entry.resolve(in: root, step: "clean")
+    let source = try String(
+      contentsOf: root.appendingPathComponent("examples/clean.sh"), encoding: .utf8)
+    #expect(program == .script(source, interpreter: "/bin/bash"))
+    let link = root.appendingPathComponent(".build").appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: root.appendingPathComponent("examples"))
+    defer { try? FileManager.default.removeItem(at: link) }
+    let throughLink = WorkflowDefinition.Entrypoint(
+      file: ".build/\(link.lastPathComponent)/clean.sh")
+    await #expect(throws: ValidationError.invalidEntrypoint("clean")) {
+      try await throughLink.resolve(in: root, step: "clean")
+    }
+  }
+
   private let file = Port(format: "fasta", fingerprint: nil)
   private let microVMs: [String: WorkflowDefinition.MicroVM] = ["analysis": .image("analysis.img")]
   private let header = WorkflowDefinition.Header(
@@ -84,7 +121,8 @@ struct WorkflowTests {
     _ edges: [Edge], source: Port? = nil, target: Port? = nil
   ) -> WorkflowDefinition {
     let clean = WorkflowDefinition.Step(
-      microVM: "analysis", inputs: ["input": target ?? file], outputs: ["data": file])
+      microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["input": target ?? file],
+      outputs: ["data": file])
     return WorkflowDefinition(
       header: header, inputs: ["raw": source ?? file], outputs: ["result": file],
       microVMs: microVMs, steps: ["clean": clean], edges: edges)
@@ -143,16 +181,19 @@ struct WorkflowTests {
   }
 
   @Test func rejectsReservedStep() {
+    let step = WorkflowDefinition.Step(
+      microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: [:], outputs: [:])
     let workflow = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:],
-      microVMs: microVMs,
-      steps: ["workflow": .init(microVM: "analysis", inputs: [:], outputs: [:])], edges: [])
+      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      steps: ["workflow": step], edges: [])
     #expect(throws: ValidationError.reservedStep) { try workflow.validate() }
   }
 
   @Test func validatesFileSelectorsBeforeExecution() {
     let invalid = Port(format: "json", fingerprint: nil, glob: "../outside.json")
-    let step = WorkflowDefinition.Step(microVM: "analysis", inputs: [:], outputs: ["data": invalid])
+    let step = WorkflowDefinition.Step(
+      microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: [:],
+      outputs: ["data": invalid])
     let workflow = WorkflowDefinition(
       header: header, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["clean": step], edges: [])
@@ -160,7 +201,8 @@ struct WorkflowTests {
       try workflow.validate()
     }
     let input = WorkflowDefinition.Step(
-      microVM: "analysis", inputs: ["../data": file], outputs: [:])
+      microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["../data": file],
+      outputs: [:])
     let unsafe = WorkflowDefinition(
       header: header, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["clean": input], edges: [])
@@ -171,7 +213,8 @@ struct WorkflowTests {
 
   @Test func reportsOnlyStepsInTheCycle() {
     let step = WorkflowDefinition.Step(
-      microVM: "analysis", inputs: ["input": file], outputs: ["data": file])
+      microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["input": file],
+      outputs: ["data": file])
     let workflow = WorkflowDefinition(
       header: header, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["a": step, "b": step, "c": step],

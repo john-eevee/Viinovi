@@ -34,6 +34,10 @@ struct VirtioFSTests {
     return VirtioFSExecutor(root: root, resolver: guest, launcher: guest, transfer: guest)
   }
 
+  private func invocation(_ step: String, runID: UUID = UUID()) -> StepInvocation {
+    StepInvocation(runID: runID, step: step, microVM: .build("recipe"), program: .command(["true"]))
+  }
+
   private func checkCleanup() throws {
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
     try FileManager.default.removeItem(at: root)
@@ -84,13 +88,13 @@ struct VirtioFSTests {
       let output = step == "directory" ? nested : selector
       await #expect(throws: error) {
         try await guest.execute(
-          runID: UUID(), step: step, microVM: .build("recipe"), inputs: [:],
+          invocation(step), inputs: [:],
           outputs: ["data": output])
       }
     }
     do {
       _ = try await guest.execute(
-        runID: UUID(), step: "overlap", microVM: .build("recipe"), inputs: [:],
+        invocation("overlap"), inputs: [:],
         outputs: ["data": selector, "one.csv": literal])
       Issue.record("Expected overlapping outputs to fail")
     } catch VirtioFSError.overlappingOutput {}
@@ -105,12 +109,12 @@ struct VirtioFSTests {
       url: file, handle: ArtifactHandle(id: ArtifactID(), blob: blob), relativePath: "data")
     await #expect(throws: VirtioFSError.inputMismatch("data")) {
       try await guest.execute(
-        runID: UUID(), step: "run", microVM: .build("recipe"), inputs: ["data": ["data": input]],
+        invocation("run"), inputs: ["data": ["data": input]],
         outputs: [:])
     }
     await #expect(throws: VirtioFSError.unsafeInput("../data")) {
       try await guest.execute(
-        runID: UUID(), step: "run", microVM: .build("recipe"), inputs: ["../data": ["data": input]],
+        invocation("run"), inputs: ["../data": ["data": input]],
         outputs: [:])
     }
     try FileManager.default.removeItem(at: file)
@@ -130,7 +134,7 @@ struct VirtioFSTests {
       url: file, handle: ArtifactHandle(id: ArtifactID(), blob: blob), relativePath: "files/a.csv")
     do {
       _ = try await guest.execute(
-        runID: UUID(), step: "run", microVM: .build("recipe"),
+        invocation("run"),
         inputs: ["left": ["a.csv": input], "right": ["a.csv": input]], outputs: [:])
       Issue.record("Expected overlapping inputs to fail")
     } catch VirtioFSError.unsafeInput {}
@@ -147,9 +151,9 @@ struct VirtioFSTests {
     let first = UUID()
     let second = UUID()
     async let one = guest.execute(
-      runID: first, step: "run", microVM: .build("recipe"), inputs: [:], outputs: ["result": port])
+      invocation("run", runID: first), inputs: [:], outputs: ["result": port])
     async let two = guest.execute(
-      runID: second, step: "run", microVM: .build("recipe"), inputs: [:], outputs: ["result": port])
+      invocation("run", runID: second), inputs: [:], outputs: ["result": port])
     let results = try await [one, two]
     #expect(
       results.allSatisfy {
@@ -171,8 +175,54 @@ struct VirtioFSTests {
     let guest = try executor { _ in throw CancellationError() }
     await #expect(throws: CancellationError.self) {
       try await guest.execute(
-        runID: UUID(), step: "run", microVM: .build("recipe"), inputs: [:], outputs: [:])
+        invocation("run"), inputs: [:], outputs: [:])
     }
     try checkCleanup()
   }
+
+  @Test func stagesArgumentsWithoutShellExpansion() async throws {
+    let arguments = ["/bin/printf", "%s", "", "a b", "a'\n$HOME", "*.fa"]
+    let guest = try executor { request in
+      let argv = try Data(contentsOf: request.input.appendingPathComponent(".stemma/argv"))
+      #expect(argv == Data((arguments.joined(separator: "\0") + "\0").utf8))
+    }
+    let step = StepInvocation(
+      runID: UUID(), step: "test", microVM: .build("recipe"), program: .command(arguments))
+    _ = try await guest.execute(step, inputs: [:], outputs: [:])
+    try await guest.release(runID: step.runID, step: step.step)
+    try checkCleanup()
+  }
+
+  #if os(Linux) && arch(x86_64)
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STEMMA_VIRTIOFS_SMOKE"] == "1"))
+    func guestCommandPreservesArgumentsAndReportsFailure() async throws {
+      let environment = ProcessInfo.processInfo.environment
+      let kernel = try #require(environment["STEMMA_VM_KERNEL"])
+      let daemon = try #require(environment["STEMMA_VIRTIOFSD"])
+      let archive = root.deletingLastPathComponent().appendingPathComponent(
+        "virtiofs-smoke.cpio.gz")
+      let image = BootImage.initramfs(kernel: URL(fileURLWithPath: kernel), archive: archive)
+      let launcher = QEMUVirtioFSLauncher(
+        qemu: URL(fileURLWithPath: "/usr/bin/qemu-system-x86_64"),
+        virtiofsd: URL(fileURLWithPath: daemon), timeout: .seconds(30))
+      let files = FileGuest { _ in }
+      let guest = VirtioFSExecutor(
+        root: root, resolver: PreparedImage(image: image), launcher: launcher, transfer: files)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+      let script = """
+        test "$STEMMA_STEP" = "check"
+        test "$1" = 'a b *.fa'
+        test "$2" = ''
+        if (echo changed > /stemma/in/test); then exit 1; fi
+        exit 37
+        """
+      let step = StepInvocation(
+        runID: UUID(), step: "check", microVM: .build("recipe"),
+        program: .command(["/bin/sh", "-ec", script, "check", "a b *.fa", ""]))
+      await #expect(throws: VirtioFSError.guestFailed(37)) {
+        try await guest.execute(step, inputs: [:], outputs: [:])
+      }
+      try checkCleanup()
+    }
+  #endif
 }

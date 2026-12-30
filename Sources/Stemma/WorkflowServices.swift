@@ -9,13 +9,20 @@ struct WorkflowInput: Sendable {
   let relativePath: String
 }
 
+struct StepInvocation: Sendable {
+  let runID: UUID
+  let step: String
+  let microVM: WorkflowDefinition.MicroVM
+  let program: GuestProgram
+}
+
 /// The executor owns the output files until their upload grants have been fulfilled.
 /// Run IDs isolate concurrent invocations of the same workflow.
 protocol WorkflowStepExecutor: Sendable {
   /// Input URLs are private, checked copies valid only for the duration of this call.
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
-    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+    _ invocation: StepInvocation, inputs: PortFiles<WorkflowInput>,
+    outputs: [String: OutputSelector]
   ) async throws -> PortFiles<ArtifactUpload>
 
   func transfer(

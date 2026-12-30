@@ -28,8 +28,22 @@ class MicroVM {
   build: String(!isBlank)? = null
 }
 
+class Entrypoint {
+  /// Executable and arguments, passed without shell expansion.
+  command: List<String>(!isEmpty, !first.isBlank)? = null
+  /// A one-liner or multiline script, or a file relative to the workflow.
+  script: String(!isBlank)? = null
+  file: String(!isBlank)? = null
+  /// Guest executable for scripts. The default is /bin/sh -e.
+  interpreter: String(!isBlank)? = null
+}
+
 class Step {
   microVM: String(!isBlank)
+  entrypoint: Entrypoint(
+    List(command, script, file).filter((value) -> value != null).length == 1,
+    command == null || interpreter == null
+  )
   inputs: Ports
   outputs: Ports
 }

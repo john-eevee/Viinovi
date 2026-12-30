@@ -12,6 +12,7 @@ enum VirtioFSError: Error, Equatable {
   case duplicateStep
   case missingOutput
   case invalidStep
+  case invalidProgram
   case invalidImage
   case launchFailed(String)
   case invalidStatus
@@ -75,10 +76,10 @@ actor VirtioFSExecutor: WorkflowStepExecutor {
   }
 
   func execute(
-    runID: UUID, step: String, microVM: WorkflowDefinition.MicroVM,
-    inputs: PortFiles<WorkflowInput>, outputs: [String: OutputSelector]
+    _ invocation: StepInvocation, inputs: PortFiles<WorkflowInput>,
+    outputs: [String: OutputSelector]
   ) async throws -> PortFiles<ArtifactUpload> {
-    let key = Key(runID: runID, step: step)
+    let key = Key(runID: invocation.runID, step: invocation.step)
     guard workspaces[key] == nil, running.insert(key).inserted else {
       throw VirtioFSError.duplicateStep
     }
@@ -92,11 +93,13 @@ actor VirtioFSExecutor: WorkflowStepExecutor {
       let output = directory.appendingPathComponent("out", isDirectory: true)
       try manager.createDirectory(at: input, withIntermediateDirectories: false)
       try manager.createDirectory(at: output, withIntermediateDirectories: false)
+      try stage(invocation.program, in: input)
       try await stage(inputs, in: input)
-      let image = try await resolver.resolve(microVM)
+      let image = try await resolver.resolve(invocation.microVM)
       try Task.checkCancellation()
       try await launcher.run(
-        VMRequest(step: step, image: image, workspace: directory, input: input, output: output))
+        VMRequest(
+          step: invocation.step, image: image, workspace: directory, input: input, output: output))
       try Task.checkCancellation()
       let workspace = try await collect(outputs, in: output, workspace: directory)
       try Task.checkCancellation()
@@ -108,6 +111,32 @@ actor VirtioFSExecutor: WorkflowStepExecutor {
     }
   }
 
+  // The program lives on the read-only share. NUL framing preserves empty arguments,
+  // whitespace and shell metacharacters without evaluating the command as shell text.
+  private func stage(_ program: GuestProgram, in directory: URL) throws {
+    let metadata = directory.appendingPathComponent(".stemma")
+    try FileManager.default.createDirectory(at: metadata, withIntermediateDirectories: false)
+    let arguments: [String]
+    switch program {
+    case .command(let command):
+      arguments = command
+    case .script(let source, let interpreter):
+      guard !source.utf8.contains(0) else { throw VirtioFSError.invalidProgram }
+      try Data(source.utf8).write(to: metadata.appendingPathComponent("script"))
+      let invocation = interpreter.map { [$0] } ?? ["/bin/sh", "-e"]
+      arguments = invocation + ["/stemma/in/.stemma/script"]
+    }
+    guard let executable = arguments.first, !executable.isEmpty,
+      arguments.allSatisfy({ !$0.utf8.contains(0) })
+    else { throw VirtioFSError.invalidProgram }
+    var bytes = Data()
+    for argument in arguments {
+      bytes.append(contentsOf: argument.utf8)
+      bytes.append(0)
+    }
+    try bytes.write(to: metadata.appendingPathComponent("argv"))
+  }
+
   private func stage(_ inputs: PortFiles<WorkflowInput>, in directory: URL) async throws {
     var paths: Set<String> = []
     for (port, members) in inputs {
@@ -116,6 +145,7 @@ actor VirtioFSExecutor: WorkflowStepExecutor {
       }
       for (name, file) in members {
         guard OutputSelector.isSafeName(name), OutputSelector.isSafePath(file.relativePath),
+          file.relativePath.split(separator: "/").first != ".stemma",
           paths.insert(file.relativePath).inserted
         else { throw VirtioFSError.unsafeInput(port) }
         let target = directory.appendingPathComponent(file.relativePath)

@@ -2,6 +2,7 @@ extension WorkflowDefinition {
   enum ValidationError: Error, Equatable, CustomStringConvertible {
     case invalidHeader
     case reservedStep
+    case invalidEntrypoint(String)
     case unknownMicroVM(step: String, name: String)
     case invalidPort(Endpoint)
     case invalidSelector(Endpoint)
@@ -19,6 +20,7 @@ extension WorkflowDefinition {
       switch self {
       case .invalidHeader: "Expected schema version 1 and a nonempty workflow ID and name"
       case .reservedStep: "The step name 'workflow' is reserved for workflow inputs and outputs"
+      case .invalidEntrypoint(let step): "Invalid entrypoint for step '\(step)'"
       case .unknownMicroVM(let step, let name):
         "Step '\(step)' references unknown microVM '\(name)'"
       case .invalidPort(let port): "Expected nonempty node, port and format for \(port)"
@@ -72,8 +74,11 @@ extension WorkflowDefinition {
 
   private func validateSteps() throws {
     guard steps["workflow"] == nil else { throw ValidationError.reservedStep }
-    for (name, step) in steps where microVMs[step.microVM] == nil {
-      throw ValidationError.unknownMicroVM(step: name, name: step.microVM)
+    for (name, step) in steps {
+      guard microVMs[step.microVM] != nil else {
+        throw ValidationError.unknownMicroVM(step: name, name: step.microVM)
+      }
+      guard step.entrypoint.isValid else { throw ValidationError.invalidEntrypoint(name) }
     }
   }
 

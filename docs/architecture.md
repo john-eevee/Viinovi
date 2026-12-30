@@ -45,6 +45,27 @@ which combinations are supported. The sequence summary requests an
 order-independent FASTA fingerprint and uses the default for its CSV table
 and JSON summary.
 
+### Step entrypoints
+
+Each step declares one `entrypoint`. Steps that share an image can run
+different programs. The program runs inside the guest and can read
+`/stemma/in` and write to `/stemma/out`.
+
+- **Command** passes the executable and arguments literally. For example,
+  `entrypoint { command = List("/bin/cp", "/stemma/in/data", "/stemma/out/result") }`
+  copies one file. Use a script for shell expansion, pipes and redirects.
+- **Inline script** accepts a one-liner or a multiline Pkl string. The
+  example uses a one-liner for `stats` and a block for `report`.
+- **Script file** uses `entrypoint { file = "clean.sh" }`. The orchestrator
+  reads the file once when it loads the workflow. Paths are relative to
+  the workflow file. Use a regular UTF-8 file up to 1 MiB without symlinks
+  or parent directory traversal.
+
+Scripts run with `/bin/sh -e` by default. Set `interpreter` to a guest
+executable for another language, such as `/usr/bin/python3`. The guest
+receives the script path as an argument. A nonzero exit status stops the
+step before output collection.
+
 Inspect the evaluated definition from the repository root.
 
 ```sh
@@ -63,8 +84,8 @@ Each call to `run(inputs:)` takes registered artifact IDs grouped by port
 and filename. It returns an in-memory `WorkflowRun` with its own run ID.
 
 1. The orchestrator stages checked copies of each input before invoking
-   the executor. The executor receives the step name, VM declaration and
-   checked input paths with their artifact handles, and named output selectors.
+   the executor. The executor receives the step name, VM declaration,
+   resolved program, checked inputs with their artifact handles and output selectors.
 2. The executor reports the SHA-256 and size of each output. The orchestrator
    requests an upload grant and assigns the transfer to the executor on a
    storage miss. It checks the completed registration against the reported
@@ -151,9 +172,11 @@ Each step gets fresh shares. The executor copies each input into
 The host daemon exports that share read-only. The guest writes results
 under `/stemma/out`. Install the [guest agent](../scripts/stemma-guest.sh)
 in the image and run it as root after mounting devtmpfs. It reads the step
-name from the virtio-serial port, mounts both shares, invokes
-`/usr/local/bin/stemma-step` with the name as its sole argument and sends
-the exit status back. The guest must power off after the agent exits.
+name from the virtio-serial port, exports it as `STEMMA_STEP` and mounts
+both shares. The agent reads the program arguments from the reserved
+`/stemma/in/.stemma/` directory and returns the exit status over the
+serial port. Run the agent with BusyBox ash or Bash for `read -d` support.
+The guest must power off after the agent exits.
 
 The host collects outputs after the VM and both daemons stop. The executor
 keeps the selected bytes through publication and releases the workspace
@@ -171,12 +194,13 @@ BUSYBOX=/usr/bin/busybox sh scripts/prepare-virtiofs-smoke.sh
 STEMMA_VIRTIOFS_SMOKE=1 \
   STEMMA_VM_KERNEL=/path/to/vmlinuz \
   STEMMA_VIRTIOFSD=/usr/lib/virtiofsd \
-  swift test --force-resolved-versions --filter virtioFSSmoke
+  swift test --force-resolved-versions --filter 'virtioFSSmoke|guestCommandPreservesArguments'
 ```
 
-The test uses three KVM guests and a test object store. It checks that
-the input share rejects writes, both consumers receive the original bytes
-and the dynamically named JSON output reaches the catalog with a fingerprint.
+The workflow test uses three KVM guests and a test object store. It checks
+that the script file, one-liner and block produce a fingerprinted JSON
+summary. The command test checks literal arguments, read-only inputs and
+propagation of a nonzero exit status.
 
 ## Storing and checking an artifact
 

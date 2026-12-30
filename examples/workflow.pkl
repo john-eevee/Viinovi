@@ -24,16 +24,26 @@ microVMs {
 steps {
   ["clean"] {
     microVM = "analysis"
+    entrypoint { file = "clean.sh" }
     inputs { ["raw"] = (sequences) { glob = "raw/*.fa" } }
     outputs { ["data"] = (sequences) { glob = "reads/*.fa" } }
   }
   ["stats"] {
     microVM = "analysis"
+    entrypoint { script = "awk 'BEGIN {print \"count\"} /^>/ {n++} END {print n+0}' /stemma/in/samples/*.fa > /stemma/out/table" }
     inputs { ["data"] = (sequences) { glob = "samples/*.fa" } }
     outputs { ["table"] = statistics }
   }
   ["report"] {
     microVM = "reporting"
+    entrypoint {
+      script = """
+        mkdir -p /stemma/out/results
+        count=$(awk 'NR == 2 {print $1}' /stemma/in/table)
+        test "$count" = "$(grep -h -c '^>' /stemma/in/data/*.fa | awk '{sum += $1} END {print sum}')"
+        printf '{"count":%s}' "$count" > /stemma/out/results/summary-42.json
+        """
+    }
     inputs {
       ["data"] = sequences
       ["table"] = statistics

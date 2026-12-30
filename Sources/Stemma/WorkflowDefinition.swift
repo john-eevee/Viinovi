@@ -43,6 +43,7 @@ struct WorkflowDefinition: Decodable, Sendable {
 
   struct Step: Decodable, Sendable {
     let microVM: String
+    let entrypoint: Entrypoint
     let inputs: [String: Port]
     let outputs: [String: Port]
   }
