@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="docs/stemma.png" alt="Stemma logo" width="112" height="112">
+  <img src="Docs/viinovi.png" alt="viinovi logo" width="112" height="112">
 </p>
 
-<h1 align="center">Stemma</h1>
+<h1 align="center">viinovi</h1>
+
+<p align="center">Pronounced <em>vee-no-vee</em></p>
 
 <p align="center">
   <strong>A local workbench for tracing and comparing computational experiments</strong>
@@ -10,8 +12,8 @@
 
 <p align="center">
   <a href="CONTRIBUTING.md">Contributing</a> &nbsp;·&nbsp;
-  <a href="docs/workflows.md">Workflows</a> &nbsp;·&nbsp;
-  <a href="docs/architecture.md">Architecture</a> &nbsp;·&nbsp;
+  <a href="Docs/workflows.md">Workflows</a> &nbsp;·&nbsp;
+  <a href="Docs/architecture.md">Architecture</a> &nbsp;·&nbsp;
   <a href="LICENSE">License</a>
 </p>
 
@@ -37,17 +39,17 @@ its object keys have been reordered. For a numerical estimate, researchers
 may instead agree in advance on a tolerance that reflects the precision
 their question requires.
 
-Stemma will record the inputs, code, parameters and environment behind each
+viinovi will record the inputs, code, parameters and environment behind each
 step, along with the outputs it produced. You’ll be able to trace a difference
 back to the first step where it appeared and inspect what changed there.
 
 ## How an experiment will work
 
 - **Run a workflow.** Describe the steps and connect each named output to the
-  inputs that depend on it. Stemma will run the steps locally in dependency
+  inputs that depend on it. viinovi will run the steps locally in dependency
   order and preserve the history of each run.
 - **Verify a baseline.** Choose a previous run and repeat the work without
-  cached results. Stemma’s first verification mode will require an exact byte
+  cached results. viinovi’s first verification mode will require an exact byte
   match before starting dependent steps. At the first difference, it will
   preserve both outputs and identify the step and output that changed.
 - **Explore a variation.** Fork the experiment to try new inputs, parameters
@@ -59,7 +61,7 @@ back to the first step where it appeared and inspect what changed there.
 | Topic | What you’ll find |
 | --- | --- |
 | [Contributing](CONTRIBUTING.md) | Development requirements, environment setup, issue reports and pull requests |
-| [Architecture](docs/architecture.md) | How workflows, execution, storage, provenance and verification fit together |
-| [Workflows](docs/workflows.md) | Write a Pkl workflow, run the example in microVMs and trace files between steps |
-| [Artifact Catalog](docs/artifact-catalog.md) | How Stemma identifies stored outputs and checks their integrity |
+| [Architecture](Docs/architecture.md) | How workflows, execution, storage, provenance and verification fit together |
+| [Workflows](Docs/workflows.md) | Write a Pkl workflow, run the example in microVMs and trace files between steps |
+| [Artifact Catalog](Docs/artifact-catalog.md) | How viinovi identifies stored outputs and checks their integrity |
 | [License](LICENSE) | Free Use, No Resale License (FUNR) v1.0 |

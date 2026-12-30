@@ -25,11 +25,11 @@ run = "swift package resolve"
 
 [tasks.fingerprint]
 description = "Build the vendored Rust static library for debug builds and tests"
-run = "cargo build --locked --lib --manifest-path vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+run = "cargo build --locked --lib --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
 
 [tasks.fingerprint-release]
 description = "Build the optimized Rust static library"
-run = "cargo build --locked --lib --release --manifest-path vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
+run = "cargo build --locked --lib --release --manifest-path Vendored/structural-fingerprint/Cargo.toml --target-dir .build/rust"
 
 [tasks.build]
 depends = ["fingerprint"]
@@ -44,19 +44,19 @@ run = "swift build --configuration release --force-resolved-versions"
 [tasks.serve]
 depends = ["fingerprint"]
 description = "Start the local HTTP server"
-run = 'STEMMA_CONFIG="${STEMMA_CONFIG-config/server.pkl}" swift run --force-resolved-versions stemma'
+run = 'VIINOVI_CONFIG="${VIINOVI_CONFIG-Config/server.pkl}" swift run --force-resolved-versions viinovi'
 
 [tasks.config-check]
 description = "Evaluate the server Pkl configuration"
-run = 'pkl eval --no-project --allowed-modules=file:,pkl: --allowed-resources= --timeout=5 -f json "${STEMMA_CONFIG-config/server.pkl}"'
+run = 'pkl eval --no-project --allowed-modules=file:,pkl: --allowed-resources= --timeout=5 -f json "${VIINOVI_CONFIG-Config/server.pkl}"'
 
 [tasks.fmt]
 description = "Format Swift files in place"
-run = "swift format format -ir Package.swift Sources Tests scripts"
+run = "swift format format -ir Package.swift Sources Tests Scripts"
 
 [tasks.fmt-check]
 description = "Check formatting without editing files"
-run = "swift format lint --strict -r Package.swift Sources Tests scripts"
+run = "swift format lint --strict -r Package.swift Sources Tests Scripts"
 
 [tasks.lint]
 description = "Check Swift and GitHub Actions workflows"
@@ -69,16 +69,16 @@ run = "swift test --force-resolved-versions"
 
 [tasks.coverage]
 depends = ["fingerprint"]
-description = "Run tests and enforce 80% line coverage in Sources/Stemma"
+description = "Run tests and enforce 80% line coverage in Sources/Viinovi"
 run = [
   "swift test --force-resolved-versions --enable-code-coverage",
-  "swift scripts/report.swift",
+  "swift Scripts/report.swift",
 ]
 
 [tasks.score]
 description = "Report line coverage and the percentage of Swift files with no lint violations"
 depends = ["coverage"]
-run = "swift scripts/report.swift --score"
+run = "swift Scripts/report.swift --score"
 
 [tasks.check]
 description = "Run local quality checks"

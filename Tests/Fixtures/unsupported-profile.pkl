@@ -1,4 +1,4 @@
-amends "../../examples/workflow.pkl"
+amends "../../Examples/workflow.pkl"
 
 steps {
   ["report"] {

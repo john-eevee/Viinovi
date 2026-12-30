@@ -1,6 +1,6 @@
-# Contributing to Stemma
+# Contributing to viinovi
 
-Start with the [architecture guide](docs/architecture.md) to see how a
+Start with the [architecture guide](Docs/architecture.md) to see how a
 change fits into an experiment. For a new feature, describe the problem it
 solves for someone running, comparing or reproducing an experiment.
 
@@ -21,7 +21,7 @@ workspace.
 
 1. Clone the repository with its submodules. For an existing checkout,
    initialize and update the submodules recursively. Use the revision
-   recorded by Stemma so that local builds and CI use the same library.
+   recorded by viinovi so that local builds and CI use the same library.
 2. Review and trust the project’s mise configuration, then install the
    pinned tools. Use the project environment for builds and checks.
 3. Run the setup task defined in [mise.toml](mise.toml) to validate and
@@ -32,10 +32,10 @@ workspace.
 
 ## Open an issue
 
-Search [existing issues](https://github.com/john-eevee/Stemma/issues) first.
+Search [existing issues](https://github.com/john-eevee/viinovi/issues) first.
 If a report already covers the problem, add your observations there.
 
-For a [new issue](https://github.com/john-eevee/Stemma/issues/new), give
+For a [new issue](https://github.com/john-eevee/viinovi/issues/new), give
 the report a title that names the affected behavior. Include the smallest
 workflow or input that reproduces the problem, what you expected, what
 happened and the revision and environment you used. For a verification
@@ -54,14 +54,14 @@ identity, provenance or verification rules before implementing them.
    behavior, cover both the expected outcome and the failure that should
    stop dependent work.
 3. Run the project’s check task. It checks formatting, lint, configuration,
-   tests and coverage. Stemma requires zero lint violations and at least
+   tests and coverage. viinovi requires zero lint violations and at least
    80% line coverage in the Swift library. CI also validates commit history
    and builds the release binary.
 4. Use [Conventional Commits](https://www.conventionalcommits.org/) for
    commit messages. If you change Swift dependencies, refresh and include
    the lockfile. If you change the fingerprint library, include the new
    submodule revision and link its corresponding change.
-5. [Open a pull request](https://github.com/john-eevee/Stemma/pulls) with
+5. [Open a pull request](https://github.com/john-eevee/viinovi/pulls) with
    the reason for the change, the related issue, the checks you ran and
    any remaining limitations. Call out changes that affect saved runs,
    database compatibility or the interpretation of earlier results.
