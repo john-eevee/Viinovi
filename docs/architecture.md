@@ -18,6 +18,8 @@ you trace a changed result back to the first output that differed.
 
 ## Defining a workflow
 
+For a walkthrough with a runnable example, see the [workflow guide](workflows.md).
+
 Start with the [sequence summary example](../examples/workflow.pkl). It
 amends the [Pkl workflow schema](../config/Workflow.pkl) and gives the
 workflow a stable ID, name and optional description. Version 1 describes

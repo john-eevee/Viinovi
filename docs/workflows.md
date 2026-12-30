@@ -1,0 +1,235 @@
+# Writing and running Stemma workflows
+
+A workflow describes which programs to run, where they read and write files,
+and how those files move between steps. You can run the same Pkl definition
+with different inputs. Stemma records the actual files and fingerprints in
+the run result.
+
+## Try the sequence summary
+
+The [example workflow](../examples/workflow.pkl) counts FASTA records across
+two files. The `clean` step copies both files, `stats` counts the records,
+and `report` checks the count against the files before writing a JSON summary.
+
+With [Pkl installed](../CONTRIBUTING.md), inspect the definition from the
+repository root.
+
+```sh
+pkl eval -f json examples/workflow.pkl
+```
+
+Look for `steps` and `edges` in the JSON. Pkl expands the shared port
+definitions and fills in defaults. Stemma checks the connections, file
+patterns and fingerprint profiles when it loads the workflow.
+
+### Run the example in real microVMs
+
+The Swift smoke test runs the example with a test artifact store and three
+KVM guests. It supplies `a.fa` and `b.fa`, each with one record. You can
+use it without configuring a storage server.
+
+Use a Linux x86-64 host with access to `/dev/kvm`, QEMU at
+`/usr/bin/qemu-system-x86_64`, and `virtiofsd` with read-only share and
+namespace isolation support. You also need static BusyBox, `cpio`, `gzip`,
+the [development tools](../CONTRIBUTING.md) and a guest kernel with devtmpfs,
+virtio PCI, virtio console, FUSE and virtiofs built in.
+
+Substitute your local paths for BusyBox, the kernel and the daemon.
+
+```sh
+BUSYBOX=/usr/bin/busybox sh scripts/prepare-virtiofs-smoke.sh
+STEMMA_VIRTIOFS_SMOKE=1 \
+  STEMMA_VM_KERNEL=/path/to/vmlinuz \
+  STEMMA_VIRTIOFSD=/usr/lib/virtiofsd \
+  swift test --force-resolved-versions --filter virtioFSSmoke
+```
+
+Check that `virtioFSSmoke` **passed**. The test checks that both consumers
+received the same two artifacts and that the fingerprinted file
+`summary-42.json` contains `{"count":2}`. The test keeps the result in
+memory. For a second example using Minimap2, see the
+[short-read alignment test](architecture.md#short-read-alignment-smoke-test).
+
+## Write your own workflow
+
+Save this example as `count.pkl` at the repository root. It counts records
+in one or more FASTA files and returns a single CSV file.
+
+```pkl
+amends "config/Workflow.pkl"
+
+header {
+  id = "count-fasta"
+  name = "Count FASTA records"
+}
+
+microVMs {
+  ["tools"] { image = "images/tools.img" }
+}
+
+inputs { ["raw"] { format = "fasta"; glob = "*.fa" } }
+outputs { ["counts"] { format = "csv" } }
+
+steps {
+  ["count"] {
+    microVM = "tools"
+    inputs { ["reads"] { format = "fasta"; glob = "reads/*.fa" } }
+    outputs { ["table"] { format = "csv" } }
+    entrypoint {
+      script = """
+        awk 'BEGIN {print "count"} /^>/ {n++} END {print n+0}' \
+          /stemma/in/reads/*.fa > /stemma/out/table
+        """
+    }
+  }
+}
+
+edges {
+  new {
+    from { node = "workflow"; port = "raw" }
+    to { node = "count"; port = "reads" }
+  }
+  new {
+    from { node = "count"; port = "table" }
+    to { node = "workflow"; port = "counts" }
+  }
+}
+```
+
+Run `pkl eval -f json count.pkl` to inspect your definition. If you move
+the file, adjust `amends` relative to its new location. Stemma currently
+loads the [local schema](../config/Workflow.pkl) and built-in Pkl modules.
+Keep the workflow ID stable across runs. The header defaults to schema
+version 1 and accepts an optional `description`.
+
+### Connect steps
+
+Each key in `steps` is a unique name. Use it as the `node` in an edge.
+The reserved name `workflow` identifies the external inputs and outputs.
+In the example, `workflow.raw` supplies `count.reads` and `count.table`
+becomes the final result at `workflow.counts`.
+
+Give each step input and workflow output exactly one source. A source can
+feed several destinations, as `clean.data` does in the sequence summary.
+Stemma uses the edges to determine execution order. Each step waits for
+all its inputs. A cycle prevents the workflow from loading.
+
+### Choose a guest and program
+
+Declare at least one entry in `microVMs`. Give each entry either an
+`image` path or a `build` path to an external build file. The runner's
+image resolver maps the declaration to a prepared disk or kernel and
+initramfs. Replace `images/tools.img` with a declaration your resolver
+recognizes. The smoke test resolves both example declarations to the
+same BusyBox guest.
+
+Each step selects a guest by name and gets a fresh VM. Include the tools
+your program needs and the [Stemma guest agent](../scripts/stemma-guest.sh)
+in the image. The agent exports the step name as `STEMMA_STEP` and mounts
+`/stemma/in` read-only and `/stemma/out` writable. See
+[guest setup](architecture.md#microvm-file-exchange) for boot requirements.
+
+Choose one entrypoint per step.
+
+| Form | Example | How it runs |
+| --- | --- | --- |
+| Command | `entrypoint { command = List("/bin/cp", "/stemma/in/data", "/stemma/out/result") }` | Passes literal arguments to the guest executable. |
+| Script | `entrypoint { script = "cat /stemma/in/reads/*.fa > /stemma/out/result" }` | Runs a one-liner or a multiline block with shell expansion and redirects. |
+| File | `entrypoint { file = "clean.sh" }` | Reads the script relative to the workflow file when the orchestrator loads it. |
+
+Scripts use `/bin/sh -e` by default. A nonzero exit status stops the step
+before Stemma collects its outputs. For another language, set
+`interpreter = "/usr/bin/python3"` alongside `script` or `file` and
+install that executable in the guest. Use regular UTF-8 script files up
+to 1 MiB with no symlinks or parent traversal. Reload the workflow after
+editing a script file.
+
+## Map files to ports
+
+Use a single filename for each port name and each supplied file key.
+An input glob checks **every** supplied basename. An output glob collects
+**all** matching files. The port carries the whole set across each edge.
+
+| Declaration | With a glob | Without a glob |
+| --- | --- | --- |
+| Workflow input or output | Every basename must match the filename pattern. | Accepts one or more files. |
+| Step input | `reads/*.fa` stages `a.fa` at `/stemma/in/reads/a.fa`. | One file becomes `/stemma/in/<port>`. Several become `/stemma/in/<port>/<filename>`. |
+| Step output | `results/*.json` collects every matching file under `/stemma/out/results/`. | Write one file at `/stemma/out/<port>`. |
+
+Use an explicit input glob when your script needs the same directory for
+one file and many. For example, to run the sequence summary with a single
+FASTA file, change the `report` step's `data` input to
+`["data"] = (sequences) { glob = "data/*.fa" }`. This keeps the file
+where the report script looks for it.
+
+Patterns are case-sensitive. Use relative paths with literal directories.
+Only the final filename can contain `*` for zero or more characters or
+`?` for one character. Avoid absolute paths, empty components, `.`, `..`
+and `**`. Reserve `/stemma/in/.stemma/` for the guest agent.
+
+Create output subdirectories in your program. Stemma collects files after
+the guest exits successfully. Each output must match at least one regular
+file. Links and overlapping output selections fail the step. Unmatched
+files stay in the temporary workspace.
+
+## Bind inputs and inspect results
+
+To run your own workflow, call `WorkflowOrchestrator` from Swift inside
+the Stemma module or its tests. The [smoke test](../Tests/StemmaTests/WorkflowOrchestratorTests.swift)
+shows how to load a Pkl file and supply test inputs. See
+[runner setup](architecture.md#running-a-workflow) for the executor,
+upload and catalog services.
+
+Given an orchestrator loaded with `count.pkl` and two registered artifact
+IDs, bind both files to `raw`. The glob checks the names you supply here.
+
+```swift
+let run = try await orchestrator.run(inputs: [
+  "raw": ["a.fa": firstID, "b.fa": secondID]
+])
+let result = run.outputs["counts"]?.files["table"]
+```
+
+The result key is `table` because the guest wrote `/stemma/out/table`.
+For two files with one record each, the CSV contains a `count` header
+followed by `2` on the next line.
+The edge changes the port name to `counts` and preserves the filename.
+Use `result?.handle.id` to identify the artifact in the
+[catalog](artifact-catalog.md).
+
+### Follow a handoff
+
+Stemma registers and fingerprints each output file before releasing any
+of the step's handoffs. A handoff carries the producer and consumer
+endpoints and the evidence for each file. Stemma checks the SHA-256 and size
+again before staging the file for the consumer.
+
+For a run of `examples/workflow.pkl`, compare the two records for `b.fa`.
+
+```swift
+let produced = run.steps["clean"]?.outputs["data"]?["b.fa"]
+let received = run.steps["stats"]?.inputs["data"]?.files["b.fa"]
+```
+
+Both records should carry the same artifact handle and fingerprint
+reference. A failed upload or fingerprint stops the run before either
+consumer starts.
+
+### Choose a fingerprint
+
+Use the same `format` at both ends of an edge. Every step output defaults
+to the `structural` fingerprint algorithm, version 1. If a destination
+requires a particular algorithm and version, declare that profile at
+the source too. The sequence summary uses this reusable FASTA port.
+
+```pkl
+local sequences = new Port {
+  format = "fasta"
+  fingerprint = new Fingerprint { algorithm = "order-independent" }
+}
+```
+
+This profile compares FASTA records independently of their order.
+The SHA-256 still identifies the exact bytes of each file. See the
+[fingerprint specification](../vendored/structural-fingerprint/docs/fingerprint-specification.md)
+for format-specific behavior.

@@ -10,6 +10,7 @@
 
 <p align="center">
   <a href="CONTRIBUTING.md">Contributing</a> &nbsp;·&nbsp;
+  <a href="docs/workflows.md">Workflows</a> &nbsp;·&nbsp;
   <a href="docs/architecture.md">Architecture</a> &nbsp;·&nbsp;
   <a href="LICENSE">License</a>
 </p>
@@ -59,6 +60,6 @@ back to the first step where it appeared and inspect what changed there.
 | --- | --- |
 | [Contributing](CONTRIBUTING.md) | Development requirements, environment setup, issue reports and pull requests |
 | [Architecture](docs/architecture.md) | How workflows, execution, storage, provenance and verification fit together |
-| [Multi-file inputs and outputs](docs/architecture.md#multi-file-inputs-and-outputs) | How to bind files, declare globs and trace a handoff |
+| [Workflows](docs/workflows.md) | Write a Pkl workflow, run the example in microVMs and trace files between steps |
 | [Artifact Catalog](docs/artifact-catalog.md) | How Stemma identifies stored outputs and checks their integrity |
 | [License](LICENSE) | Free Use, No Resale License (FUNR) v1.0 |
