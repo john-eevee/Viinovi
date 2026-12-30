@@ -109,7 +109,8 @@ struct WorkflowOrchestratorTests {
 
   private func run(
     bucket: FingerprintBucket, timeout: Duration = .seconds(10), rejectPut: Bool = false,
-    inputs: [String: Data] = ["a.fa": Data(">raw\nACGT\n".utf8)],
+    workflow: String = "examples/workflow.pkl",
+    inputs: PortFiles<Data> = ["raw": ["a.fa": Data(">raw\nACGT\n".utf8)]],
     executor: (ArtifactUploads, URL) -> any WorkflowStepExecutor
   ) async throws -> WorkflowRun {
     let directory = root.appendingPathComponent(".build").appendingPathComponent(UUID().uuidString)
@@ -130,15 +131,15 @@ struct WorkflowOrchestratorTests {
       #expect((try? FileManager.default.contentsOfDirectory(atPath: workspaces.path)) == [])
     }
     let orchestrator = try await WorkflowOrchestrator(
-      path: root.appendingPathComponent("examples/workflow.pkl").path,
+      path: root.appendingPathComponent(workflow).path,
       artifacts: catalog, uploads: uploads, executor: executor(uploads, workspaces))
-    let raw = try await register(inputs, uploads: uploads, bucket: bucket)
+    let bindings = try await register(inputs, uploads: uploads, bucket: bucket)
     return try await withThrowingTaskGroup(of: WorkflowRun.self) { group in
       group.addTask {
         try await dispatcher.run()
         throw TestFailure.unavailable
       }
-      group.addTask { try await orchestrator.run(inputs: ["raw": raw]) }
+      group.addTask { try await orchestrator.run(inputs: bindings) }
       group.addTask {
         try await Task.sleep(for: timeout)
         throw TestFailure.unavailable
@@ -149,15 +150,19 @@ struct WorkflowOrchestratorTests {
   }
 
   private func register(
-    _ inputs: [String: Data], uploads: ArtifactUploads, bucket: FingerprintBucket
-  ) async throws -> [String: ArtifactID] {
-    var result: [String: ArtifactID] = [:]
-    for (name, bytes) in inputs {
-      let request = ArtifactUpload(
-        sha256: Data(SHA256.hash(data: bytes)), byteCount: UInt64(bytes.count), originalName: name)
-      let id = ArtifactID(try await uploads.begin(request).uploadID)
-      await bucket.replace(uploads.storage.objectKey(id), with: bytes)
-      result[name] = try await uploads.complete(id)
+    _ inputs: PortFiles<Data>, uploads: ArtifactUploads, bucket: FingerprintBucket
+  ) async throws -> PortFiles<ArtifactID> {
+    var result: PortFiles<ArtifactID> = [:]
+    for (port, files) in inputs {
+      result[port] = [:]
+      for (name, bytes) in files {
+        let request = ArtifactUpload(
+          sha256: Data(SHA256.hash(data: bytes)), byteCount: UInt64(bytes.count),
+          originalName: name)
+        let id = ArtifactID(try await uploads.begin(request).uploadID)
+        await bucket.replace(uploads.storage.objectKey(id), with: bytes)
+        result[port]?[name] = try await uploads.complete(id)
+      }
     }
     return result
   }
@@ -212,7 +217,7 @@ struct WorkflowOrchestratorTests {
     let endpoint = WorkflowDefinition.Endpoint(node: "workflow", port: "raw")
     for inputs in [[:], ["wrong.csv": Data("a,b\n".utf8)]] {
       await #expect(throws: WorkflowError.invalidFiles(endpoint)) {
-        try await run(bucket: bucket, inputs: inputs) { _, _ in executor }
+        try await run(bucket: bucket, inputs: ["raw": inputs]) { _, _ in executor }
       }
     }
     #expect(await executor.calls.isEmpty)
@@ -287,23 +292,33 @@ struct WorkflowOrchestratorTests {
   }
 
   #if os(Linux) && arch(x86_64)
-    @Test(.enabled(if: ProcessInfo.processInfo.environment["STEMMA_VIRTIOFS_SMOKE"] == "1"))
-    func virtioFSSmoke() async throws {
+    func runGuest(
+      workflow: String, archive: String, inputs: PortFiles<Data>, bucket: FingerprintBucket
+    ) async throws -> WorkflowRun {
       let environment = ProcessInfo.processInfo.environment
       let kernel = try #require(environment["STEMMA_VM_KERNEL"])
       let daemon = try #require(environment["STEMMA_VIRTIOFSD"])
       let image = PreparedImage(
         image: .initramfs(
           kernel: URL(fileURLWithPath: kernel),
-          archive: root.appendingPathComponent(".build/virtiofs-smoke.cpio.gz")))
+          archive: root.appendingPathComponent(".build/\(archive)")))
       let launcher = QEMUVirtioFSLauncher(
         qemu: URL(fileURLWithPath: "/usr/bin/qemu-system-x86_64"),
         virtiofsd: URL(fileURLWithPath: daemon), timeout: .seconds(30))
-      let bucket = FingerprintBucket(objects: [:])
-      let inputs = ["a.fa": Data(">raw\nACGT\n".utf8), "b.fa": Data(">second\nTT\n".utf8)]
-      let result = try await run(bucket: bucket, timeout: .seconds(100), inputs: inputs) {
+      return try await run(
+        bucket: bucket, timeout: .seconds(100), workflow: workflow, inputs: inputs
+      ) {
         VirtioFSExecutor(root: $1, resolver: image, launcher: launcher, transfer: $0)
       }
+    }
+
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["STEMMA_VIRTIOFS_SMOKE"] == "1"))
+    func virtioFSSmoke() async throws {
+      let bucket = FingerprintBucket(objects: [:])
+      let inputs = ["a.fa": Data(">raw\nACGT\n".utf8), "b.fa": Data(">second\nTT\n".utf8)]
+      let result = try await runGuest(
+        workflow: "examples/workflow.pkl", archive: "virtiofs-smoke.cpio.gz",
+        inputs: ["raw": inputs], bucket: bucket)
       let cleaned = try #require(result.steps["clean"]?.outputs["data"])
       #expect(Set(cleaned.keys) == ["a.fa", "b.fa"])
       #expect(cleaned.mapValues(\.handle.blob) == result.inputs["raw"]?.mapValues(\.handle.blob))
@@ -315,5 +330,6 @@ struct WorkflowOrchestratorTests {
       #expect(await bucket.objects[summary.handle.blob.location.key] == Data(#"{"count":2}"#.utf8))
       #expect(summary.fingerprint != nil)
     }
+
   #endif
 }

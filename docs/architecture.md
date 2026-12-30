@@ -202,6 +202,37 @@ that the script file, one-liner and block produce a fingerprinted JSON
 summary. The command test checks literal arguments, read-only inputs and
 propagation of a nonzero exit status.
 
+### Short-read alignment smoke test
+
+The [alignment workflow](../Tests/Fixtures/alignment.pkl) runs Minimap2
+in a KVM guest with a synthetic 8,192-base FASTA reference and four
+150-base FASTQ reads. The [test](../Tests/StemmaTests/AlignmentSmokeTests.swift)
+checks the SAM records for forward and reverse alignments at positions
+501 and 2001, one mismatch at an alignment starting at 5001, and one
+unmapped read. It checks the saved SAM fingerprint and passes the same
+artifact to a second guest, which reports three mapped reads and one
+unmapped read in a CSV. The object store runs in memory for this test.
+
+Use the same kernel, BusyBox and virtiofsd prerequisites as above. From
+the repository root, download and verify the
+[Minimap2 2.31 Linux release](https://github.com/lh3/minimap2/releases/tag/v2.31)
+and build the alignment guest. The preparation script includes the
+executable and its shared libraries in `.build/virtiofs-alignment.cpio.gz`.
+
+```sh
+mkdir -p .build
+curl -fsSL -o .build/minimap2.tar.bz2 \
+  https://github.com/lh3/minimap2/releases/download/v2.31/minimap2-2.31_x64-linux.tar.bz2
+echo '300bc287f05eb890c6211fa7db043ce98320a401621fadd1cfdbeabd1a6e4ab5  .build/minimap2.tar.bz2' | sha256sum -c -
+tar -xjf .build/minimap2.tar.bz2 -C .build minimap2-2.31_x64-linux/minimap2
+BUSYBOX=/usr/bin/busybox MINIMAP2=.build/minimap2-2.31_x64-linux/minimap2 \
+  sh scripts/prepare-virtiofs-smoke.sh
+STEMMA_ALIGNMENT_SMOKE=1 \
+  STEMMA_VM_KERNEL=/path/to/vmlinuz \
+  STEMMA_VIRTIOFSD=/usr/lib/virtiofsd \
+  swift test --force-resolved-versions --filter minimap2AlignmentSmoke
+```
+
 ## Storing and checking an artifact
 
 The [Artifact Catalog guide](artifact-catalog.md) describes the storage and
