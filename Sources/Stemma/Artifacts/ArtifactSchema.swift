@@ -3,6 +3,23 @@ import GRDB
 
 extension Database {
   /// Serialize version checks with migration so concurrent openers see a complete schema.
+  ///
+  /// Reads `PRAGMA user_version` and applies each pending migration in fallthrough order. A
+  /// fresh database creates the baseline schema and then applies every later migration, ending
+  /// at version 4. Callers run the migration inside a single write transaction so concurrent
+  /// openers cannot observe a partially migrated schema.
+  ///
+  /// Migration steps triggered by the stored version:
+  /// - 0: creates the initial artifact, reference, observation and verification tables.
+  /// - 1: adds `artifact_uploads` for pending upload requests and completed artifact links.
+  /// - 2: rebuilds `verification_requests` to support both generation and verification jobs.
+  /// - 3: adds blob locations, the verified-blob reuse index and the redundant-version cleanup
+  ///   queue, backfills existing locations from each stored registration, and sets
+  ///   `PRAGMA user_version` to 4 without assuming old bytes were verified.
+  /// - 4: does nothing.
+  ///
+  /// - Throws: `ArtifactCatalogError.unsupportedCatalogVersion(_:)` when the stored version is
+  ///   unsupported, plus SQL and decoding errors.
   func migrate() throws {
     let version = try Int.fetchOne(self, sql: "PRAGMA user_version")
     switch version {
@@ -43,6 +60,11 @@ extension Database {
     }
   }
 
+  /// SQL for the version 3 migration to version 4.
+  ///
+  /// Adds the indexed `artifacts.location` column, the `verified_blobs` reuse index keyed by
+  /// storage namespace, digest algorithm and raw digest, and the `redundant_versions` cleanup
+  /// queue. The caller backfills existing locations before committing the new user version.
   private static let blobMigration = """
     ALTER TABLE artifacts ADD COLUMN location BLOB;
     CREATE INDEX artifacts_location ON artifacts(location);
@@ -62,6 +84,12 @@ extension Database {
     CREATE INDEX redundant_storage ON redundant_versions(storage);
     """
 
+  /// SQL for the baseline catalog schema created for a fresh database.
+  ///
+  /// Creates `artifacts` with a digest index, `fingerprint_references` with a trigger that
+  /// rejects updates, `observations` with an ordered lookup index, and `verification_requests`
+  /// with constraints that prevent contradictory outcome and claim states plus partial indexes
+  /// for the single active request per artifact and the queued-request order.
   private static let initialSchema = """
     CREATE TABLE artifacts (
       id BLOB PRIMARY KEY NOT NULL,
@@ -106,6 +134,12 @@ extension Database {
 
   // Existing verification rows already point to a reference. Generation needs
   // an artifact before its reference exists, so the two operations use distinct FKs.
+  /// SQL for the version 2 migration to version 3.
+  ///
+  /// Rebuilds `verification_requests` so generation requests reference the artifact through
+  /// `artifact_id` and carry `generation_profile`, while verification requests reference their
+  /// immutable reference through `reference_id`. Existing rows are copied as verification
+  /// requests targeting their existing reference, and the request indexes are recreated.
   private static let fingerprintMigration = """
     ALTER TABLE verification_requests RENAME TO previous_requests;
     CREATE TABLE verification_requests (

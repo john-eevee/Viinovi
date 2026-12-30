@@ -3,15 +3,35 @@ import Hummingbird
 import Logging
 import ServiceLifecycle
 
+/// Errors raised while resolving server settings or starting the local service.
 enum ServerError: Error, CustomStringConvertible {
+  /// The resolved server port is not an integer from `1` to `65535`.
   case invalidPort
 
+  /// A human-readable description of the error.
   var description: String {
     "The server port must be an integer from 1 to 65535"
   }
 }
 
 /// Run the local HTTP service until it receives a shutdown signal.
+///
+/// Builds configuration from ``environment`` and serves the routes registered by
+/// ``makeApplication(environment:execute:)`` on `127.0.0.1` until ServiceLifecycle delivers
+/// a graceful shutdown signal. Signed storage requests use a dedicated `HTTPClient` whose
+/// redirect handling is disabled so a redirect can never forward a signed request, including
+/// its authorization headers, to another host. The client's read timeout is 120 seconds and
+/// long verification reads use no total deadline; see ``executeS3Request(_:client:)``.
+///
+/// The client is shut down on every exit path: after graceful shutdown, and before rethrowing
+/// an error from application setup or service execution.
+///
+/// - Parameter environment: Environment dictionary used to load the Pkl module and overrides,
+///   typically the process environment.
+/// - Throws: ``ServerError/invalidPort`` or Pkl evaluation and decoding errors from
+///   ``ServerConfiguration/load(environment:)``, storage, repository or route setup errors,
+///   binding failures, service lifecycle errors, or request transport errors surfaced during
+///   shutdown.
 public func serve(environment: [String: String]) async throws {
   // Never forward signed requests to a redirect target.
   var configuration = HTTPClient.Configuration(redirectConfiguration: .disallow)
@@ -29,6 +49,30 @@ public func serve(environment: [String: String]) async throws {
   try await client.shutdown()
 }
 
+/// Build the Hummingbird application and service graph for the local server.
+///
+/// Loads settings with ``ServerConfiguration/load(environment:)`` and registers request
+/// logging and metrics middleware on the root router. `GET /health` always returns the
+/// plain-text body `ok`. When storage is configured, the application also registers the
+/// direct-to-storage upload routes through ``ArtifactUploads/addRoutes(to:)`` and the
+/// catalog and fingerprint routes through ``ArtifactCatalog/addFingerprintRoutes(to:)``.
+/// Without storage, only the health route and middleware are exposed.
+///
+/// Two background services run alongside the HTTP server when storage is configured:
+/// ``ArtifactUploads`` retries redundant storage version cleanup every 60 seconds, and
+/// ``LocalFingerprintDispatcher`` owns the catalog's exclusive fingerprint worker lock and
+/// drains queued verification jobs. The server binds only to loopback `127.0.0.1` on the
+/// configured port and logs under the label `stemma`.
+///
+/// - Parameters:
+///   - environment: Environment dictionary used to load the configuration and credentials.
+///   - execute: Transport used for signed S3 requests. The default uses
+///     ``executeS3Request(_:client:)`` with the shared async HTTP client; tests inject a stub
+///     bucket to exercise storage flows without network access.
+/// - Returns: The configured application, ready to run or test.
+/// - Throws: ``ServerError/invalidPort`` or Pkl evaluation and decoding errors from
+///   ``ServerConfiguration/load(environment:)``, plus failures constructing the S3 storage
+///   connector, opening the SQLite catalog or registering routes.
 func makeApplication(
   environment: [String: String],
   execute: @escaping S3ArtifactStorage.Execute = {
@@ -67,6 +111,19 @@ func makeApplication(
   )
 }
 
+/// Send a signed S3 provider request through an async HTTP client.
+///
+/// `GET` requests use a distant deadline because streaming verification reads can take
+/// hours; the client's read timeout limits idle time instead of total duration. Other
+/// requests use a total-request timeout of 900 seconds for `POST` operations such as
+/// multipart upload completion, and 30 seconds for all remaining methods.
+///
+/// - Parameters:
+///   - request: The signed HTTP request to send.
+///   - client: The HTTP client that performs the transfer.
+/// - Returns: The provider response.
+/// - Throws: Transport errors, timeout errors or client shutdown errors from
+///   `HTTPClient.execute`.
 private func executeS3Request(
   _ request: HTTPClientRequest, client: HTTPClient
 ) async throws -> HTTPClientResponse {

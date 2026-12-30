@@ -1,13 +1,22 @@
 import Foundation
 import GRDB
 
-/// GRDB serializes access to the connection and wraps writes in immediate transactions.
-/// All invariant checks run inside the same write as the changes they guard.
+/// SQLite-backed catalog storage for registrations, references, observations and integrity.
+/// GRDB serializes connection access and writes wrap invariant checks in immediate transactions.
+/// Reads return persisted snapshots and never mutate the catalog.
 struct SQLiteArtifactRepository: ArtifactRepository {
+  /// Serialized GRDB queue used for every catalog read and write.
   let queue: DatabaseQueue
+  /// JSON encoder for persisted catalog values.
   private let encoder = JSONEncoder()
+  /// JSON decoder for persisted catalog values and observation evidence.
   private let decoder = JSONDecoder()
 
+  /// Opens or creates the SQLite catalog and applies pending migrations.
+  /// Uses a five-second busy timeout; migration runs in one write transaction.
+  /// - Parameter path: The SQLite database path, or `:memory:` for an in-memory catalog.
+  /// - Throws: `ArtifactCatalogError.unsupportedCatalogVersion(_:)`, plus database and
+  ///   migration errors.
   init(path: String) throws {
     var configuration = Configuration()
     configuration.busyMode = .timeout(5)
@@ -15,15 +24,30 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     try queue.write { try $0.migrate() }
   }
 
+  /// Encodes a catalog value as JSON for persistence.
+  /// - Parameter value: The value to encode.
+  /// - Returns: The UTF-8 JSON representation of `value`.
+  /// - Throws: An error from `JSONEncoder` when encoding fails.
   func encode(_ value: some Encodable) throws -> Data {
     try encoder.encode(value)
   }
 
+  /// Decodes persisted JSON, rejecting missing data as invalid catalog state.
+  /// - Parameter data: JSON bytes from a column, or `nil` for a missing value or SQL `NULL`.
+  /// - Returns: The decoded value.
+  /// - Throws: `ArtifactCatalogError.invalidCatalogState` for `nil`, or decoding errors.
   func decode<Value: Decodable>(_ data: Data?) throws -> Value {
     guard let data else { throw ArtifactCatalogError.invalidCatalogState }
     return try decoder.decode(Value.self, from: data)
   }
 
+  /// Allocates a logical identifier and persists the registration atomically.
+  /// The artifact starts `.unverified`; an initial fingerprint is stored without establishing
+  /// trust, and the pinned location must not be retired from reuse.
+  /// - Parameter registration: The registration to validate and persist.
+  /// - Returns: The newly allocated logical artifact identifier.
+  /// - Throws: `ArtifactCatalogError.invalidRegistration` when invalid or the location is
+  ///   retired, plus persistence and encoding errors.
   func register(_ registration: ArtifactRegistration) async throws -> ArtifactID {
     let id = ArtifactID()
     try await queue.write { database in
@@ -32,6 +56,14 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     return id
   }
 
+  /// Validates and inserts a registration under the supplied identifier.
+  /// Rejects invalid registrations and retired locations, writing `.unverified` integrity and
+  /// any initial fingerprint reference. Callers must hold a write transaction.
+  /// - Parameters:
+  ///   - registration: The registration to validate and persist.
+  ///   - id: The logical identifier for the new artifact row.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: `ArtifactCatalogError.invalidRegistration`, database or encoding errors.
   func insert(
     _ registration: ArtifactRegistration, id: ArtifactID, in database: Database
   ) throws {
@@ -58,6 +90,11 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Finds artifacts matching the digest algorithm and raw bytes, in insertion order.
+  /// Invalidated registrations are included; an invalid digest returns `[]` without reading.
+  /// - Parameter digest: The exact digest to look up.
+  /// - Returns: Matching logical artifact identifiers in insertion order.
+  /// - Throws: Database or decoding errors when stored rows cannot be read.
   func lookup(digest: ArtifactDigest) async throws -> [ArtifactID] {
     guard digest.isValid else { return [] }
     return try await queue.read { database in
@@ -68,10 +105,23 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Loads an artifact record without its observation history.
+  /// - Parameter id: The logical identifier of the registration to load.
+  /// - Returns: The stored record with an empty observation list.
+  /// - Throws: `ArtifactCatalogError.unknownArtifact(_:)`, `.invalidCatalogState`,
+  ///   database or decoding errors.
   func artifact(_ id: ArtifactID) async throws -> ArtifactRecord {
     try await queue.read { try artifact(id, in: $0) }
   }
 
+  /// Loads an artifact record inside an existing database connection.
+  /// Joins the optional fingerprint reference and validates stored values.
+  /// - Parameters:
+  ///   - id: The logical identifier of the registration to load.
+  ///   - database: The database connection to read from.
+  /// - Returns: The stored record with an empty observation list.
+  /// - Throws: `ArtifactCatalogError.unknownArtifact(_:)`, `.invalidCatalogState`, database
+  ///   or decoding errors.
   func artifact(_ id: ArtifactID, in database: Database) throws -> ArtifactRecord {
     guard
       let row = try Row.fetchOne(
@@ -86,6 +136,15 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     return try artifact(id, from: row)
   }
 
+  /// Builds a validated record from a row with registration, timestamp, reference and integrity.
+  /// Enforces valid registration and reference data, a matching reference digest, and any
+  /// registration fingerprint matching the attached reference.
+  /// - Parameters:
+  ///   - id: The logical identifier to place in the returned record.
+  ///   - row: A row with `registration`, `registered_at`, `reference` and `integrity` columns.
+  /// - Returns: The decoded record with stored integrity and an empty observation list.
+  /// - Throws: `ArtifactCatalogError.invalidCatalogState` or decoding errors for missing,
+  ///   malformed or inconsistent fields.
   func artifact(_ id: ArtifactID, from row: Row) throws -> ArtifactRecord {
     let registration: ArtifactRegistration = try decode(row["registration"])
     let reference: FingerprintReference? = try (row["reference"] as Data?).map { try decode($0) }
@@ -99,6 +158,12 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     )
   }
 
+  /// Loads an artifact and its observation history in commit order inside one read.
+  /// Invalidated records remain inspectable.
+  /// - Parameter id: The logical identifier of the registration to inspect.
+  /// - Returns: The stored record with observations ordered by insertion sequence.
+  /// - Throws: `ArtifactCatalogError.unknownArtifact(_:)`, `.invalidCatalogState`,
+  ///   database or decoding errors.
   func inspect(_ id: ArtifactID) async throws -> ArtifactRecord {
     try await queue.read { database in
       var record = try artifact(id, in: database)
@@ -111,12 +176,28 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Loads an artifact record and rejects it when it has been quarantined.
+  /// - Parameters:
+  ///   - id: The logical identifier of the registration to load.
+  ///   - database: The database connection to read from.
+  /// - Returns: The stored record when its integrity is not `.invalidated`.
+  /// - Throws: `ArtifactCatalogError.invalidated(_:)`, `.unknownArtifact(_:)`,
+  ///   `.invalidCatalogState`, database or decoding errors.
   func usable(_ id: ArtifactID, in database: Database) throws -> ArtifactRecord {
     let record = try artifact(id, in: database)
     guard !record.integrity.isInvalidated else { throw ArtifactCatalogError.invalidated(id) }
     return record
   }
 
+  /// Atomically attaches the first fingerprint reference to a usable registration.
+  /// Rejects invalidated registrations and unfinished verification requests; integrity stays
+  /// unchanged.
+  /// - Parameters:
+  ///   - reference: The immutable reference to attach.
+  ///   - id: The logical identifier of the registration.
+  /// - Throws: `ArtifactCatalogError.invalidated(_:)`, `.generationInProgress(_:)`,
+  ///   `.referenceAlreadyAttached(_:)`, `.invalidReference`, `.unknownArtifact(_:)`,
+  ///   `.invalidCatalogState`, database or encoding errors.
   func attachFingerprint(_ reference: FingerprintReference, to id: ArtifactID) async throws {
     try await queue.write { database in
       let record = try usable(id, in: database)
@@ -134,6 +215,15 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Inserts a validated fingerprint reference and appends `.referenceAttached` evidence.
+  /// The record must lack a reference, and the reference must be valid and bound to its blob
+  /// digest. Must run inside a write transaction.
+  /// - Parameters:
+  ///   - reference: The reference to bind.
+  ///   - record: The usable registration snapshot receiving the reference.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: `ArtifactCatalogError.referenceAlreadyAttached(_:)`, `.invalidReference`,
+  ///   database or encoding errors.
   func attach(
     _ reference: FingerprintReference, to record: ArtifactRecord, in database: Database
   ) throws {
@@ -148,6 +238,13 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     try observe(.referenceAttached(timestamp: Date()), for: id, in: database)
   }
 
+  /// Stores a fingerprint reference row for an artifact.
+  /// The primary key makes attachment one-time and the trigger rejects updates.
+  /// - Parameters:
+  ///   - reference: The reference to persist.
+  ///   - id: The artifact that owns the reference.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: Database or encoding errors.
   private func insertReference(
     _ reference: FingerprintReference, for id: ArtifactID, in database: Database
   ) throws {
@@ -157,6 +254,12 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     )
   }
 
+  /// Appends an observation to an artifact's history using SQLite-assigned sequence order.
+  /// - Parameters:
+  ///   - evidence: The evidence to append.
+  ///   - id: The artifact that owns the observation.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: Database or encoding errors.
   private func observe(
     _ evidence: ArtifactObservation, for id: ArtifactID, in database: Database
   ) throws {
@@ -166,12 +269,28 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     )
   }
 
+  /// Appends `.transferRejected` evidence without changing integrity.
+  /// Records an operational failure without quarantining the registration.
+  /// - Parameter id: The artifact whose transfer failed.
+  /// - Throws: Database or encoding errors.
   func recordTransferRejection(_ id: ArtifactID) async throws {
     try await queue.write { database in
       try observe(.transferRejected(timestamp: Date()), for: id, in: database)
     }
   }
 
+  /// Records checksum evidence, quarantines on mismatch and optionally requests a job.
+  /// Loads a usable registration and appends `.checksum` evidence. A mismatch quarantines
+  /// registrations sharing the pinned location and returns `nil`; otherwise the request is
+  /// committed through `requestFingerprint(_:for:at:in:)`, reusing or creating a job.
+  /// - Parameters:
+  ///   - result: The checksum verification evidence to record.
+  ///   - id: The logical identifier of the registration.
+  ///   - request: An optional generate or verify request to commit with the evidence.
+  /// - Returns: `nil` on mismatch or no request; otherwise the existing or new submission.
+  /// - Throws: `ArtifactCatalogError.invalidated(_:)`, `.referenceAlreadyAttached(_:)`,
+  ///   `.missingReference(_:)`, `.generationInProgress(_:)`, `.unknownArtifact(_:)`,
+  ///   `.invalidCatalogState`, database or encoding errors.
   func recordChecksum(
     _ result: ChecksumVerification, for id: ArtifactID, request: FingerprintRequest?
   ) async throws -> FingerprintSubmission? {
@@ -189,6 +308,14 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Quarantines a registration unless already invalidated, preserving the first reason.
+  /// Checksum and manual reasons retire the pinned location and invalidate every registration
+  /// sharing it; a fingerprint mismatch invalidates only `id`.
+  /// - Parameters:
+  ///   - id: The logical identifier of the registration to quarantine.
+  ///   - reason: The evidence justifying quarantine.
+  /// - Throws: `ArtifactCatalogError.unknownArtifact(_:)`, `.invalidCatalogState`,
+  ///   database or encoding errors.
   func invalidate(_ id: ArtifactID, reason: ArtifactInvalidation) async throws {
     try await queue.write { database in
       guard try !artifact(id, in: database).integrity.isInvalidated else { return }
@@ -196,6 +323,13 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Updates the stored integrity value without existence or state-transition checks.
+  /// Callers must enforce catalog invariants inside the write transaction.
+  /// - Parameters:
+  ///   - integrity: The new integrity state to persist.
+  ///   - id: The logical identifier of the artifact to update.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: Database or encoding errors.
   func setIntegrity(
     _ integrity: ArtifactIntegrity, for id: ArtifactID, in database: Database
   ) throws {
@@ -204,6 +338,17 @@ struct SQLiteArtifactRepository: ArtifactRepository {
       arguments: [encode(integrity), encode(id)])
   }
 
+  /// Applies quarantine evidence inside an existing write transaction.
+  /// A `.fingerprintMismatch` invalidates only `id`. Checksum and manual reasons retire the
+  /// pinned location from verified-blob reuse and invalidate every non-invalidated registration
+  /// sharing it.
+  /// - Parameters:
+  ///   - id: The logical identifier of the registration to quarantine.
+  ///   - reason: The evidence justifying quarantine.
+  ///   - now: The timestamp recorded on every invalidation and superseded job.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: `ArtifactCatalogError.unknownArtifact(_:)`, `.invalidCatalogState`,
+  ///   database or encoding errors.
   func quarantine(
     _ id: ArtifactID, reason: ArtifactInvalidation, at now: Date, in database: Database
   ) throws {
@@ -223,6 +368,15 @@ struct SQLiteArtifactRepository: ArtifactRepository {
     }
   }
 
+  /// Marks one registration invalidated, appends evidence and supersedes its active jobs.
+  /// Persists `.invalidated(reason, timestamp:)` and `.invalidated` evidence, then finishes
+  /// unfinished verification requests as `.superseded` and clears any claim.
+  /// - Parameters:
+  ///   - id: The logical identifier of the registration to invalidate.
+  ///   - reason: The invalidation evidence to persist.
+  ///   - now: The timestamp recorded on integrity, observation and superseded jobs.
+  ///   - database: The connection inside an active write transaction.
+  /// - Throws: Database or encoding errors.
   private func invalidateRegistration(
     _ id: ArtifactID, reason: ArtifactInvalidation, at now: Date, in database: Database
   ) throws {

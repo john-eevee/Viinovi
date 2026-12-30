@@ -16,3 +16,6 @@ line_length: 100
 cyclomatic_complexity:
   warning: 10
   error: 15
+file_length:
+  warning: 600
+  error: 1200
