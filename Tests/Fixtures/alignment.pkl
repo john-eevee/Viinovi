@@ -1,4 +1,4 @@
-amends "../../config/Workflow.pkl"
+amends "../../Config/Workflow.pkl"
 
 header { id = "alignment"; name = "Short-read alignment" }
 microVMs { ["tools"] { image = "virtiofs-alignment.cpio.gz" } }
@@ -17,7 +17,7 @@ steps {
     entrypoint {
       command = List(
         "/bin/minimap2", "-ax", "sr", "-t", "1",
-        "-o", "/stemma/out/reads.sam", "/stemma/in/reference", "/stemma/in/reads"
+        "-o", "/viinovi/out/reads.sam", "/viinovi/in/reference", "/viinovi/in/reads"
       )
     }
     inputs {
@@ -35,7 +35,7 @@ steps {
           $3 == "*" { unmapped++; next }
           { mapped++ }
           END { print "mapped,unmapped"; print mapped+0 "," unmapped+0 }
-        ' /stemma/in/alignments/reads.sam > /stemma/out/counts
+        ' /viinovi/in/alignments/reads.sam > /viinovi/out/counts
         """
     }
     inputs { ["sam"] { format = "sam"; glob = "alignments/*.sam" } }

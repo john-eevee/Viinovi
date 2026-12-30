@@ -1,4 +1,4 @@
-amends "../../config/Workflow.pkl"
+amends "../../Config/Workflow.pkl"
 
 header { id = "clean"; name = "Clean" }
 inputs {}

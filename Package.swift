@@ -2,10 +2,10 @@
 import PackageDescription
 
 let package = Package(
-  name: "Stemma",
+  name: "viinovi",
   platforms: [.macOS(.v15)],
   products: [
-    .executable(name: "stemma", targets: ["StemmaServer"])
+    .executable(name: "viinovi", targets: ["ViinoviServer"])
   ],
   dependencies: [
     .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
@@ -23,10 +23,10 @@ let package = Package(
   targets: [
     .systemLibrary(
       name: "StructuralFingerprint",
-      path: "vendored/structural-fingerprint/include"
+      path: "Vendored/structural-fingerprint/include"
     ),
     .target(
-      name: "Stemma",
+      name: "Viinovi",
       dependencies: [
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "NIOPosix", package: "swift-nio"),
@@ -47,13 +47,13 @@ let package = Package(
         .unsafeFlags(["-L", ".build/rust/release"], .when(configuration: .release)),
       ]
     ),
-    .executableTarget(name: "StemmaServer", dependencies: ["Stemma"]),
+    .executableTarget(name: "ViinoviServer", dependencies: ["Viinovi"]),
     .testTarget(
-      name: "StemmaTests",
+      name: "ViinoviTests",
       dependencies: [
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Crypto", package: "swift-crypto"),
-        "Stemma",
+        "Viinovi",
         .product(name: "GRDB", package: "GRDB.swift"),
         .product(name: "HummingbirdTesting", package: "hummingbird"),
         .product(name: "PropertyBased", package: "swift-property-based"),
