@@ -16,7 +16,7 @@ let site = KilnSite(
     url: repositoryURL,
     editURI: "\(repositoryURL)/edit/main/Docs/"
   ),
-  copyright: "Licensed under MIT.",
+  copyright: "© 2026 The Viinovi Authors. Licensed under FUNR v1.0.",
   theme: .custom(
     directory: "Theme",
     palette: .autoLightDark(
