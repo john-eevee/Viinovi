@@ -80,6 +80,15 @@ description = "Report line coverage and the percentage of Swift files with no li
 depends = ["coverage"]
 run = "swift Scripts/report.swift --score"
 
+[tasks.docs]
+description = "Build the documentation site into DocsSite/site"
+run = "cd DocsSite && swift run DocsSite"
+
+[tasks.docs-serve]
+description = "Build the documentation site and serve it on port 8080"
+depends = ["docs"]
+run = "python3 -m http.server 8080 --directory DocsSite/site"
+
 [tasks.check]
 description = "Run local quality checks"
 depends = ["fmt-check", "config-check", "score"]

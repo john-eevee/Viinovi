@@ -116,7 +116,7 @@ to other viinovi modules and the test target via `@testable import Viinovi`.
 | `invalidate(id, reason:)` | Quarantines the affected registrations, preserves the first invalidation reason and revokes active jobs. Does not delete bytes or references. Idempotent. |
 
 The application provides a writable database path, storage and a dispatcher.
-The parent directory must exist. The [contribution guide](../CONTRIBUTING.md)
+The parent directory must exist. The [contribution guide](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md)
 covers build requirements.
 
 A verification request returns a job ID. The worker adapter receives the
@@ -134,8 +134,8 @@ defines `storage`.
 
 ### Configuration
 
-Set `storage` in [server.pkl](../Config/server.pkl) to an instance of
-`S3Storage` from [ServerConfig.pkl](../Config/ServerConfig.pkl). The endpoint
+Set `storage` in [server.pkl](https://github.com/john-eevee/Viinovi/blob/main/Config/server.pkl) to an instance of
+`S3Storage` from [ServerConfig.pkl](https://github.com/john-eevee/Viinovi/blob/main/Config/ServerConfig.pkl). The endpoint
 must be reachable from both the client and the server. Use HTTPS outside
 local development.
 
@@ -644,7 +644,7 @@ The Swift Testing suites cover:
 - Failed submission replay, altered envelopes, recovery and stale claims.
 - Corrupt files and unsupported schema versions.
 
-The [contribution guide](../CONTRIBUTING.md) describes the checks to run
+The [contribution guide](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md) describes the checks to run
 before submitting a change.
 
 The S3 tests cover signed headers, version pinning, streaming SHA-256,

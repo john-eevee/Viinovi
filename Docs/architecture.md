@@ -20,8 +20,8 @@ you trace a changed result back to the first output that differed.
 
 For a walkthrough with a runnable example, see the [workflow guide](workflows.md).
 
-Start with the [sequence summary example](../Examples/workflow.pkl). It
-amends the [Pkl workflow schema](../Config/Workflow.pkl) and gives the
+Start with the [sequence summary example](https://github.com/john-eevee/Viinovi/blob/main/Examples/workflow.pkl). It
+amends the [Pkl workflow schema](https://github.com/john-eevee/Viinovi/blob/main/Config/Workflow.pkl) and gives the
 workflow a stable ID, name and optional description. Version 1 describes
 an acyclic graph. Each key in `steps` is a unique step name. Edges use
 that name to identify the node. Each named port carries one or more files.
@@ -107,7 +107,7 @@ a previous computation can be reused.
 
 ## Multi-file inputs and outputs
 
-In the [sequence summary workflow](../Examples/workflow.pkl), the
+In the [sequence summary workflow](https://github.com/john-eevee/Viinovi/blob/main/Examples/workflow.pkl), the
 `workflow.raw` port accepts FASTA filenames matching `*.fa`. Given an
 orchestrator and two registered artifact IDs, bind both files to that port.
 
@@ -172,7 +172,7 @@ that supports `--readonly` and namespace isolation.
 Each step gets fresh shares. The executor copies each input into
 `/viinovi/in` and checks its SHA-256 and size against the handoff.
 The host daemon exports that share read-only. The guest writes results
-under `/viinovi/out`. Install the [guest agent](../Scripts/viinovi-guest.sh)
+under `/viinovi/out`. Install the [guest agent](https://github.com/john-eevee/Viinovi/blob/main/Scripts/viinovi-guest.sh)
 in the image and run it as root after mounting devtmpfs. It reads the step
 name from the virtio-serial port, exports it as `VIINOVI_STEP` and mounts
 both shares. The agent reads the program arguments from the reserved
@@ -206,9 +206,9 @@ propagation of a nonzero exit status.
 
 ### Short-read alignment smoke test
 
-The [alignment workflow](../Tests/Fixtures/alignment.pkl) runs Minimap2
+The [alignment workflow](https://github.com/john-eevee/Viinovi/blob/main/Tests/Fixtures/alignment.pkl) runs Minimap2
 in a KVM guest with a synthetic 8,192-base FASTA reference and four
-150-base FASTQ reads. The [test](../Tests/ViinoviTests/AlignmentSmokeTests.swift)
+150-base FASTQ reads. The [test](https://github.com/john-eevee/Viinovi/blob/main/Tests/ViinoviTests/AlignmentSmokeTests.swift)
 checks the SAM records for forward and reverse alignments at positions
 501 and 2001, one mismatch at an alignment starting at 5001, and one
 unmapped read. It checks the saved SAM fingerprint and passes the same

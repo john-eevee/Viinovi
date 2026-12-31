@@ -7,11 +7,11 @@ the run result.
 
 ## Try the sequence summary
 
-The [example workflow](../Examples/workflow.pkl) counts FASTA records across
+The [example workflow](https://github.com/john-eevee/Viinovi/blob/main/Examples/workflow.pkl) counts FASTA records across
 two files. The `clean` step copies both files, `stats` counts the records,
 and `report` checks the count against the files before writing a JSON summary.
 
-With [Pkl installed](../CONTRIBUTING.md), inspect the definition from the
+With [Pkl installed](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md), inspect the definition from the
 repository root.
 
 ```sh
@@ -31,7 +31,7 @@ use it without configuring a storage server.
 Use a Linux x86-64 host with access to `/dev/kvm`, QEMU at
 `/usr/bin/qemu-system-x86_64`, and `virtiofsd` with read-only share and
 namespace isolation support. You also need static BusyBox, `cpio`, `gzip`,
-the [development tools](../CONTRIBUTING.md) and a guest kernel with devtmpfs,
+the [development tools](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md) and a guest kernel with devtmpfs,
 virtio PCI, virtio console, FUSE and virtiofs built in.
 
 Substitute your local paths for BusyBox, the kernel and the daemon.
@@ -98,7 +98,7 @@ edges {
 
 Run `pkl eval -f json count.pkl` to inspect your definition. If you move
 the file, adjust `amends` relative to its new location. viinovi currently
-loads the [local schema](../Config/Workflow.pkl) and built-in Pkl modules.
+loads the [local schema](https://github.com/john-eevee/Viinovi/blob/main/Config/Workflow.pkl) and built-in Pkl modules.
 Keep the workflow ID stable across runs. The header defaults to schema
 version 1 and accepts an optional `description`.
 
@@ -124,7 +124,7 @@ recognizes. The smoke test resolves both example declarations to the
 same BusyBox guest.
 
 Each step selects a guest by name and gets a fresh VM. Include the tools
-your program needs and the [viinovi guest agent](../Scripts/viinovi-guest.sh)
+your program needs and the [viinovi guest agent](https://github.com/john-eevee/Viinovi/blob/main/Scripts/viinovi-guest.sh)
 in the image. The agent exports the step name as `VIINOVI_STEP` and mounts
 `/viinovi/in` read-only and `/viinovi/out` writable. See
 [guest setup](architecture.md#microvm-file-exchange) for boot requirements.
@@ -175,7 +175,7 @@ files stay in the temporary workspace.
 ## Bind inputs and inspect results
 
 To run your own workflow, call `WorkflowOrchestrator` from Swift inside
-the Viinovi module or its tests. The [smoke test](../Tests/ViinoviTests/WorkflowOrchestratorTests.swift)
+the Viinovi module or its tests. The [smoke test](https://github.com/john-eevee/Viinovi/blob/main/Tests/ViinoviTests/WorkflowOrchestratorTests.swift)
 shows how to load a Pkl file and supply test inputs. See
 [runner setup](architecture.md#running-a-workflow) for the executor,
 upload and catalog services.
@@ -231,5 +231,5 @@ local sequences = new Port {
 
 This profile compares FASTA records independently of their order.
 The SHA-256 still identifies the exact bytes of each file. See the
-[fingerprint specification](../Vendored/structural-fingerprint/docs/fingerprint-specification.md)
+[fingerprint specification](https://github.com/john-eevee/Viinovi/blob/main/Vendored/structural-fingerprint/docs/fingerprint-specification.md)
 for format-specific behavior.

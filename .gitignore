@@ -2,6 +2,7 @@
 *.profraw
 *.profdata
 .swiftpm/
+DocsSite/site/
 DerivedData/
 *.xcuserstate
 xcuserdata/
