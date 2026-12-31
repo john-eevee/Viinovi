@@ -1,0 +1,4 @@
+/* Show the light logo on light backgrounds and the dark logo on dark ones. */
+.kiln-logo .kiln-logo-dark { display: none; }
+html[data-palette="dark"] .kiln-logo .kiln-logo-light { display: none; }
+html[data-palette="dark"] .kiln-logo .kiln-logo-dark { display: block; }

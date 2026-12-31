@@ -17,11 +17,17 @@ let site = KilnSite(
     editURI: "\(repositoryURL)/edit/main/Docs/"
   ),
   copyright: "Licensed under MIT.",
-  theme: .default(
-    palette: .autoLightDark(primary: .black, accent: .blue),
-    logo: "viinovi.png"
+  theme: .custom(
+    directory: "Theme",
+    palette: .autoLightDark(
+      primary: Color("#061152"),
+      accent: Color("#fe6655")
+    ),
+    logo: "viinovi.svg",
+    favicons: [FavIcon(type: .svg, path: "viinovi.svg")]
   ),
   social: [.init(icon: .github, link: repositoryURL)],
+  extraCSS: ["logo.css"],
   navigation: {
     Page("Welcome", "index.md")
     Section("Guides") {
