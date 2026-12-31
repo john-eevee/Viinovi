@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="Docs/viinovi.png" alt="viinovi logo" width="112" height="112">
+  <img src="Docs/viinovi.svg" alt="viinovi logo" width="112" height="112">
 </p>
 
 <h1 align="center">viinovi</h1>
