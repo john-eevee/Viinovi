@@ -11,7 +11,7 @@ The [example workflow](https://github.com/john-eevee/Viinovi/blob/main/Examples/
 two files. The `clean` step copies both files, `stats` counts the records,
 and `report` checks the count against the files before writing a JSON summary.
 
-With [Pkl installed](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md), inspect the definition from the
+With [Pkl installed](https://pkl-lang.org/main/current/pkl-cli/index.html#installation), inspect the definition from the
 repository root.
 
 ```sh
@@ -33,6 +33,15 @@ Use a Linux x86-64 host with access to `/dev/kvm`, QEMU at
 namespace isolation support. You also need static BusyBox, `cpio`, `gzip`,
 the [development tools](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md) and a guest kernel with devtmpfs,
 virtio PCI, virtio console, FUSE and virtiofs built in.
+
+Run the dependency check first. It inspects your OS and host, reports anything
+missing and prints installation instructions for Ubuntu/Debian, Arch, Fedora
+and other Linux distributions. On macOS it explains that the smoke test needs
+a Linux x86-64 host with KVM.
+
+```sh
+sh Scripts/check-virtiofs-deps.sh
+```
 
 Substitute your local paths for BusyBox, the kernel and the daemon.
 

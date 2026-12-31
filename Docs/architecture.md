@@ -186,7 +186,9 @@ on success, reuse, failure or cancellation.
 
 ### Real guest smoke test
 
-From the repository root, build the test initramfs with a static BusyBox
+From the repository root, run `sh Scripts/check-virtiofs-deps.sh` to check
+the host prerequisites and print OS-specific installation instructions for
+anything missing. Then build the test initramfs with a static BusyBox
 that includes mount and poweroff. Use a Linux kernel with devtmpfs,
 virtio PCI, virtio console, FUSE and virtiofs built in. Set these paths
 to the local binaries and kernel before running the test.
