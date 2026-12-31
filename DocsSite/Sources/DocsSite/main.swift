@@ -5,8 +5,8 @@ let repositoryURL = "https://github.com/john-eevee/Viinovi"
 let site = KilnSite(
   name: "viinovi",
   // GitHub Pages project site: https://john-eevee.github.io/Viinovi/
-  url: "https://john-eevee.github.io",
-  basePath: "/Viinovi",
+  url: "https://viinovi.github.io",
+  basePath: "/viinovi",
   author: "viinovi contributors",
   description:
     "A local workbench for tracing and comparing computational experiments.",
