@@ -51,7 +51,7 @@ struct Report: Encodable {
   let files: [String: Lines]
 }
 
-func reportCoverage() throws {
+func loadCoverage() throws -> Coverage {
   let result = try run(["swift", "test", "--force-resolved-versions", "--show-codecov-path"])
   guard result.status == 0,
     let path = String(bytes: result.output, encoding: .utf8)?.trimmingCharacters(in: .newlines),
@@ -60,27 +60,60 @@ func reportCoverage() throws {
     throw ReportError(description: "Could not locate the SwiftPM coverage report")
   }
 
-  let data = try Data(contentsOf: URL(fileURLWithPath: path), options: .mappedIfSafe)
-  let coverage = try JSONDecoder().decode(Coverage.self, from: data)
-  let prefix = URL(fileURLWithPath: "Sources/Viinovi").standardizedFileURL.path + "/"
+  // SwiftPM exports only one test bundle. The server tests link all three backend
+  // targets, and the merged profile includes the runs from both test bundles.
+  let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
+  let products = directory.deletingLastPathComponent()
+  #if os(macOS)
+    let tool = ["xcrun", "llvm-cov"]
+    let binary = "ViinoviServerTests.xctest/Contents/MacOS/ViinoviServerTests"
+  #else
+    let swift = try run(["mise", "which", "swift"])
+    guard swift.status == 0,
+      let executable = String(bytes: swift.output, encoding: .utf8)?
+        .trimmingCharacters(in: .newlines)
+    else { throw ReportError(description: "Could not locate the Swift toolchain") }
+    let bin = URL(fileURLWithPath: executable).resolvingSymlinksInPath().deletingLastPathComponent()
+    let tool = [bin.appendingPathComponent("llvm-cov").path]
+    let binary = "ViinoviServerTests.so"
+  #endif
+  let profile = directory.appendingPathComponent("default.profdata")
+  let export = try run(
+    tool + [
+      "export", "-summary-only", "-instr-profile=\(profile.path)",
+      products.appendingPathComponent(binary).path,
+    ])
+  guard export.status == 0 else { throw ReportError(description: "Could not export coverage") }
+  return try JSONDecoder().decode(Coverage.self, from: export.output)
+}
+
+func reportCoverage() throws {
+  let coverage = try loadCoverage()
+  let prefix = URL(fileURLWithPath: "Sources").standardizedFileURL.path + "/"
+  let targets = ["ViinoviCore", "ViinoviAdapters", "ViinoviServer"]
   var files: [String: Lines] = [:]
   for file in coverage.data.first?.files ?? [] where file.filename.hasPrefix(prefix) {
-    files[String(file.filename.dropFirst(prefix.count))] = file.summary.lines
+    let path = String(file.filename.dropFirst(prefix.count))
+    guard targets.contains(where: { path.hasPrefix($0 + "/") }) else { continue }
+    files[path] = file.summary.lines
   }
 
+  for target in targets where !files.keys.contains(where: { $0.hasPrefix(target + "/") }) {
+    throw ReportError(description: "Missing coverage for \(target)")
+  }
   let total = files.values.reduce(0) { $0 + $1.count }
   let covered = files.values.reduce(0) { $0 + $1.covered }
   guard total > 0 else {
-    throw ReportError(description: "No executable lines found in Sources/Viinovi")
+    throw ReportError(description: "No executable lines found in core, adapters or server")
   }
 
-  let directory = URL(fileURLWithPath: ".build/reports", isDirectory: true)
-  try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+  let reports = URL(fileURLWithPath: ".build/reports", isDirectory: true)
+  try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: true)
   let encoder = JSONEncoder()
   encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
   var json = try encoder.encode(Report(covered: covered, total: total, files: files))
   json.append(0x0a)
-  try json.write(to: directory.appendingPathComponent("coverage.json"), options: .atomic)
+  try json.write(to: reports.appendingPathComponent("coverage.json"), options: .atomic)
   printScore("Line coverage", count: covered, total: total)
   guard covered * 100 >= total * 80 else {
     throw ReportError(description: "Line coverage must reach 80%")

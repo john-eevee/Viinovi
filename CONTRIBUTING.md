@@ -27,8 +27,17 @@ workspace.
 3. Run the setup task defined in [mise.toml](mise.toml) to validate and
    install the Git hooks. Repeat this for each new clone.
 4. Run the build and test tasks to verify the setup. The build compiles
-   the Rust library before linking the Swift package. SwiftPM uses the
+   the Rust library before linking `viinovi-server`. SwiftPM uses the
    dependency versions recorded in [Package.resolved](Package.resolved).
+
+Run `mise run build` for both debug executables or `mise run release` for
+optimized builds. To build just the HTTP client without Rust, run
+`swift build --force-resolved-versions --product viinovi-cli`.
+
+Start the server with `mise run serve`. In another terminal, run
+`swift run --force-resolved-versions viinovi-cli` to check `GET /health`.
+The client prints `ok` on success. It connects to `127.0.0.1` on port
+8080 by default. Set `VIINOVI_PORT` to match the server if it uses another port.
 
 ## Open an issue
 
@@ -55,8 +64,8 @@ identity, provenance or verification rules before implementing them.
    stop dependent work.
 3. Run the project’s check task. It checks formatting, lint, configuration,
    tests and coverage. viinovi requires zero lint violations and at least
-   80% line coverage in the Swift library. CI also validates commit history
-   and builds the release binary.
+   80% line coverage across Core, Adapters and Server. CI also validates
+   commit history and builds both release executables.
 4. Use [Conventional Commits](https://www.conventionalcommits.org/) for
    commit messages. If you change Swift dependencies, refresh and include
    the lockfile. If you change the fingerprint library, include the new

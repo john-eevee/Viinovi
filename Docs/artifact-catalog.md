@@ -89,12 +89,12 @@ flowchart TD
 - `SQLiteArtifactRepository.swift` and `SQLiteVerification.swift` implement
   the repository using GRDB.swift. `ArtifactSchema.swift` defines the
   versioned schema and migration.
-- `Tests/ViinoviTests/Artifacts/` exercises SQLite with test storage,
+- `Tests/ViinoviServerTests/Artifacts/` exercises SQLite with test storage,
   dispatch and worker implementations.
 
-The artifact types are module-internal because the current viinovi package is
-a server executable with no published catalog library API. They are available
-to other viinovi modules and the test target via `@testable import Viinovi`.
+The catalog and its protocols live in `ViinoviCore`. The SQLite, S3 and
+fingerprint implementations live in `ViinoviAdapters`. The server uses
+package access to connect them and expose the catalog over HTTP.
 
 ## Operation contract
 

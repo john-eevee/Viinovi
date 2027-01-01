@@ -5,7 +5,8 @@ let package = Package(
   name: "viinovi",
   platforms: [.macOS(.v15)],
   products: [
-    .executable(name: "viinovi", targets: ["ViinoviServer"])
+    .executable(name: "viinovi-server", targets: ["ViinoviServer"]),
+    .executable(name: "viinovi-cli", targets: ["ViinoviCLI"]),
   ],
   dependencies: [
     .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
@@ -25,9 +26,12 @@ let package = Package(
       name: "StructuralFingerprint",
       path: "Vendored/structural-fingerprint/include"
     ),
+    .target(name: "ViinoviCore"),
     .target(
-      name: "Viinovi",
+      name: "ViinoviAdapters",
       dependencies: [
+        "ViinoviCore",
+        "StructuralFingerprint",
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "NIOPosix", package: "swift-nio"),
         .product(name: "NIOHTTP1", package: "swift-nio"),
@@ -35,11 +39,8 @@ let package = Package(
         .product(name: "SotoSignerV4", package: "soto-core"),
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Crypto", package: "swift-crypto"),
-        .product(name: "Hummingbird", package: "hummingbird"),
-        .product(name: "Configuration", package: "swift-configuration"),
-        .product(name: "Logging", package: "swift-log"),
         .product(name: "PklSwift", package: "pkl-swift"),
-        "StructuralFingerprint",
+        .product(name: "Logging", package: "swift-log"),
         .product(name: "GRDB", package: "GRDB.swift"),
       ],
       linkerSettings: [
@@ -47,13 +48,29 @@ let package = Package(
         .unsafeFlags(["-L", ".build/rust/release"], .when(configuration: .release)),
       ]
     ),
-    .executableTarget(name: "ViinoviServer", dependencies: ["Viinovi"]),
-    .testTarget(
-      name: "ViinoviTests",
+    .executableTarget(
+      name: "ViinoviServer",
       dependencies: [
+        "ViinoviCore",
+        "ViinoviAdapters",
+        .product(name: "AsyncHTTPClient", package: "async-http-client"),
+        .product(name: "Hummingbird", package: "hummingbird"),
+        .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
+        .product(name: "Configuration", package: "swift-configuration"),
+        .product(name: "PklSwift", package: "pkl-swift"),
+        .product(name: "Logging", package: "swift-log"),
+      ]
+    ),
+    .executableTarget(name: "ViinoviCLI"),
+    .testTarget(name: "ViinoviCoreTests", dependencies: ["ViinoviCore"]),
+    .testTarget(
+      name: "ViinoviServerTests",
+      dependencies: [
+        "ViinoviCore",
+        "ViinoviAdapters",
+        "ViinoviServer",
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Crypto", package: "swift-crypto"),
-        "Viinovi",
         .product(name: "GRDB", package: "GRDB.swift"),
         .product(name: "HummingbirdTesting", package: "hummingbird"),
         .product(name: "PropertyBased", package: "swift-property-based"),

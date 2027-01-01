@@ -4,6 +4,17 @@ viinovi will connect every output to the step that produced it and the steps
 that consumed it. When you rerun an experiment, those connections will help
 you trace a changed result back to the first output that differed.
 
+## Swift package targets
+
+- `ViinoviCore` defines workflows, artifact models, services and the protocols
+  they use for storage, persistence, fingerprinting and step execution.
+- `ViinoviAdapters` depends on Core. It loads Pkl workflows, runs microVMs,
+  connects to SQLite and S3, and links the Rust fingerprint engine.
+- `ViinoviServer` depends on both targets. It reads server settings, connects
+  the services to their adapters and serves the HTTP routes as `viinovi-server`.
+- `ViinoviCLI` builds independently as `viinovi-cli`. It checks the server
+  through HTTP and has no dependencies on the other targets.
+
 ## How the parts work together
 
 | Part | Responsibility | What it passes on |
@@ -210,7 +221,7 @@ propagation of a nonzero exit status.
 
 The [alignment workflow](https://github.com/john-eevee/Viinovi/blob/main/Tests/Fixtures/alignment.pkl) runs Minimap2
 in a KVM guest with a synthetic 8,192-base FASTA reference and four
-150-base FASTQ reads. The [test](https://github.com/john-eevee/Viinovi/blob/main/Tests/ViinoviTests/AlignmentSmokeTests.swift)
+150-base FASTQ reads. The [test](https://github.com/viinovi/viinovi/blob/main/Tests/ViinoviServerTests/AlignmentSmokeTests.swift)
 checks the SAM records for forward and reverse alignments at positions
 501 and 2001, one mismatch at an alignment starting at 5001, and one
 unmapped read. It checks the saved SAM fingerprint and passes the same

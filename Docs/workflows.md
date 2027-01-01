@@ -184,7 +184,7 @@ files stay in the temporary workspace.
 ## Bind inputs and inspect results
 
 To run your own workflow, call `WorkflowOrchestrator` from Swift inside
-the Viinovi module or its tests. The [smoke test](https://github.com/john-eevee/Viinovi/blob/main/Tests/ViinoviTests/WorkflowOrchestratorTests.swift)
+the package. The [smoke test](https://github.com/viinovi/viinovi/blob/main/Tests/ViinoviServerTests/WorkflowOrchestratorTests.swift)
 shows how to load a Pkl file and supply test inputs. See
 [runner setup](architecture.md#running-a-workflow) for the executor,
 upload and catalog services.

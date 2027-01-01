@@ -33,18 +33,24 @@ run = "cargo build --locked --lib --no-default-features --release --manifest-pat
 
 [tasks.build]
 depends = ["fingerprint"]
-description = "Build the debug server with the locked dependencies"
-run = "swift build --force-resolved-versions"
+description = "Build viinovi-server and viinovi-cli with the locked dependencies"
+run = [
+  "swift build --force-resolved-versions --product viinovi-server",
+  "swift build --force-resolved-versions --product viinovi-cli",
+]
 
 [tasks.release]
 depends = ["fingerprint-release"]
-description = "Build the optimized server"
-run = "swift build --configuration release --force-resolved-versions"
+description = "Build the optimized server and CLI"
+run = [
+  "swift build --configuration release --force-resolved-versions --product viinovi-server",
+  "swift build --configuration release --force-resolved-versions --product viinovi-cli",
+]
 
 [tasks.serve]
 depends = ["fingerprint"]
 description = "Start the local HTTP server"
-run = 'VIINOVI_CONFIG="${VIINOVI_CONFIG-Config/server.pkl}" swift run --force-resolved-versions viinovi'
+run = 'VIINOVI_CONFIG="${VIINOVI_CONFIG-Config/server.pkl}" swift run --force-resolved-versions viinovi-server'
 
 [tasks.config-check]
 description = "Evaluate the server Pkl configuration"
@@ -69,7 +75,7 @@ run = "swift test --force-resolved-versions"
 
 [tasks.coverage]
 depends = ["fingerprint"]
-description = "Run tests and enforce 80% line coverage in Sources/Viinovi"
+description = "Run tests and enforce 80% line coverage across core, adapters and server"
 run = [
   "swift test --force-resolved-versions --enable-code-coverage",
   "swift Scripts/report.swift",
@@ -95,6 +101,6 @@ depends = ["fmt-check", "config-check", "score"]
 run = "actionlint"
 
 [tasks.ci]
-description = "Run quality checks and build the release binary"
+description = "Run quality checks and build both release executables"
 depends = ["check", "commits"]
 run = "mise run release"

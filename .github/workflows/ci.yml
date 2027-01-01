@@ -36,6 +36,10 @@ jobs:
           key: ${{ runner.os }}-swift-${{ hashFiles('mise.toml', 'Package.swift', 'Package.resolved') }}-${{ github.sha }}
           restore-keys: |
             ${{ runner.os }}-swift-${{ hashFiles('mise.toml', 'Package.swift', 'Package.resolved') }}-
+      - name: Build the standalone CLI
+        run: swift build --force-resolved-versions --product viinovi-cli
+      - name: Build the debug server
+        run: mise run fingerprint && swift build --force-resolved-versions --product viinovi-server
       - run: mise run ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()

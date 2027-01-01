@@ -1,0 +1,98 @@
+import Foundation
+import Testing
+
+@testable import ViinoviAdapters
+@testable import ViinoviCore
+
+@Suite("Pkl workflows")
+struct WorkflowTests {
+  private typealias Endpoint = WorkflowDefinition.Endpoint
+  private typealias Edge = WorkflowDefinition.Edge
+  private typealias ValidationError = WorkflowDefinition.ValidationError
+
+  private let root = URL(fileURLWithPath: #filePath)
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+    .deletingLastPathComponent()
+
+  private func edge(_ source: String, _ output: String, _ target: String, _ input: String) -> Edge {
+    Edge(
+      source: Endpoint(node: source, port: output),
+      destination: Endpoint(node: target, port: input))
+  }
+
+  @Test func loadsExample() async throws {
+    let workflow = try await WorkflowDefinition.load(
+      path: root.appendingPathComponent("Examples/workflow.pkl").path)
+    #expect(workflow.header.id == "sequence-summary")
+    #expect(workflow.header.schemaVersion == 1)
+    #expect(workflow.microVMs["analysis"] == .image("images/analysis.img"))
+    #expect(workflow.microVMs["reporting"] == .build("build/reporting.pkl"))
+    #expect(workflow.steps["clean"]?.microVM == "analysis")
+    #expect(workflow.steps["stats"]?.microVM == "analysis")
+    #expect(workflow.steps["report"]?.microVM == "reporting")
+    #expect(workflow.steps["clean"]?.entrypoint.file == "clean.sh")
+    #expect(workflow.steps["stats"]?.entrypoint.script?.contains("\n") == false)
+    #expect(workflow.steps["report"]?.entrypoint.script?.contains("\n") == true)
+    #expect(
+      workflow.inputs["raw"]?.profile
+        == FingerprintProfile(
+          format: "fasta", algorithm: "order-independent", schemaVersion: 1))
+    #expect(workflow.outputs["summary"]?.format == "json")
+    #expect(workflow.steps["report"]?.inputs["table"]?.format == "csv")
+    #expect(workflow.steps["report"]?.outputs["summary"]?.glob == "results/*.json")
+    #expect(
+      workflow.edges == [
+        edge("workflow", "raw", "clean", "raw"),
+        edge("clean", "data", "stats", "data"),
+        edge("clean", "data", "report", "data"),
+        edge("stats", "table", "report", "table"),
+        edge("report", "summary", "workflow", "summary"),
+      ])
+  }
+
+  @Test(arguments: [
+    "malformed-workflow.pkl", "unsupported-workflow.pkl", "duplicate-step.pkl",
+    "missing-vm-source.pkl", "conflicting-vm-sources.pkl", "blank-vm-path.pkl",
+    "missing-step-vm.pkl", "workflow-without-vms.pkl",
+  ])
+  func rejectsInvalidPkl(_ name: String) async {
+    await #expect(throws: (any Error).self) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/\(name)").path)
+    }
+  }
+
+  @Test func rejectsUnknownMicroVM() async {
+    await #expect(throws: ValidationError.unknownMicroVM(step: "clean", name: "missing")) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/unknown-vm.pkl").path)
+    }
+  }
+
+  @Test func rejectsUnsupportedProfile() async {
+    let output = Endpoint(node: "report", port: "summary")
+    await #expect(throws: ValidationError.unsupportedProfile(output)) {
+      try await WorkflowDefinition.load(
+        path: root.appendingPathComponent("Tests/Fixtures/unsupported-profile.pkl").path)
+    }
+  }
+
+  @Test func resolvesScriptFilesWithinWorkflowDirectory() async throws {
+    let entry = WorkflowDefinition.Entrypoint(file: "Examples/clean.sh", interpreter: "/bin/bash")
+    let program = try await entry.resolve(in: root, step: "clean")
+    let source = try String(
+      contentsOf: root.appendingPathComponent("Examples/clean.sh"), encoding: .utf8)
+    #expect(program == .script(source, interpreter: "/bin/bash"))
+    let link = root.appendingPathComponent(".build").appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createSymbolicLink(
+      at: link, withDestinationURL: root.appendingPathComponent("Examples"))
+    defer { try? FileManager.default.removeItem(at: link) }
+    let throughLink = WorkflowDefinition.Entrypoint(
+      file: ".build/\(link.lastPathComponent)/clean.sh")
+    await #expect(throws: ValidationError.invalidEntrypoint("clean")) {
+      try await throughLink.resolve(in: root, step: "clean")
+    }
+  }
+
+}
