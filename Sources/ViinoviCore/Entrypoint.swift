@@ -5,7 +5,7 @@ package enum GuestProgram: Equatable, Sendable {
 }
 
 extension WorkflowDefinition {
-  package struct Entrypoint: Decodable, Sendable {
+  package struct Entrypoint: Decodable, Equatable, Sendable {
     package let command: [String]?
     package let script: String?
     package let file: String?

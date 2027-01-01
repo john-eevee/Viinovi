@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ViinoviWorkflow
 
 @testable import ViinoviAdapters
 @testable import ViinoviCore
@@ -58,6 +59,68 @@ struct WorkflowTests {
         edge("stats", "table", "report", "table"),
         edge("report", "summary", "workflow", "summary"),
       ])
+  }
+
+  @Test func packagedSchemaMatchesLocalGraphs() async throws {
+    let directory = root.appendingPathComponent(".build/" + UUID().uuidString)
+    let cache = directory.appendingPathComponent("cache").path
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+    process.currentDirectoryURL = root
+    process.arguments = [
+      "pkl", "project", "package", "--install", "--skip-publish-check",
+      "--cache-dir", cache, "--output-path", directory.path, "Config/workflow",
+    ]
+    try process.run()
+    process.waitUntilExit()
+    try #require(process.terminationStatus == 0)
+
+    let uri = WorkflowDefinition.schemaURI
+    let path = directory.appendingPathComponent("example.pkl")
+    for example in ["Examples/workflow.pkl", "Tests/Fixtures/alignment.pkl"] {
+      let local = root.appendingPathComponent(example)
+      let text = try String(contentsOf: local, encoding: .utf8)
+      let body = try #require(text.firstIndex(of: "\n"))
+      let packaged = "amends \"\(uri)\"" + text[body...]
+      try packaged.write(to: path, atomically: true, encoding: .utf8)
+      let expected = try await WorkflowDefinition.load(path: local.path)
+      let actual = try await WorkflowDefinition.load(path: path.path, cacheDir: cache)
+      #expect(actual == expected)
+    }
+
+    try await rejectUnapprovedModules(at: path, cache: cache)
+  }
+
+  private func rejectUnapprovedModules(at path: URL, cache: String) async throws {
+    let text = try String(contentsOf: path, encoding: .utf8)
+    let uri = WorkflowDefinition.schemaURI
+    let unpinned = try #require(uri.components(separatedBy: "::sha256:").first)
+    let pin = try #require(uri.components(separatedBy: "::sha256:").last)
+    let wrongPin = (pin.hasPrefix("0") ? "1" : "0") + pin.dropFirst()
+    let denied = [
+      unpinned + "::sha256:" + wrongPin,
+      uri.replacingOccurrences(of: "viinovi/workflow", with: "viinovi/other"),
+      uri.replacingOccurrences(of: "0.1.0", with: "0.1.1"),
+      unpinned + "#/Workflow.pkl",
+      uri + ".other",
+      "https://github.com/viinovi/workflow/Workflow.pkl",
+    ]
+    for reference in denied {
+      let modified = text.replacingOccurrences(of: uri, with: reference)
+      try modified.write(to: path, atomically: true, encoding: .utf8)
+      await #expect(throws: (any Error).self) {
+        try await WorkflowDefinition.load(path: path.path, cacheDir: cache)
+      }
+    }
+    for extra in ["workflow { schemaVersion = 2 }", "workflow { author = read(\"env:HOME\") }"] {
+      let modified = text + "\n" + extra
+      try modified.write(to: path, atomically: true, encoding: .utf8)
+      await #expect(throws: (any Error).self) {
+        try await WorkflowDefinition.load(path: path.path, cacheDir: cache)
+      }
+    }
   }
 
   @Test func loadsPartialMetadata() async throws {

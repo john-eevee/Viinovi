@@ -1,4 +1,4 @@
-amends "../../Config/Workflow.pkl"
+amends "../../Config/workflow/Workflow.pkl"
 
 workflow { id = "alignment"; name = "Short-read alignment" }
 microVMs { ["tools"] { image = "virtiofs-alignment.cpio.gz" } }

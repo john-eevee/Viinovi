@@ -28,9 +28,14 @@ let package = Package(
     ),
     .target(name: "ViinoviCore"),
     .target(
+      name: "ViinoviWorkflow",
+      dependencies: ["ViinoviCore", .product(name: "PklSwift", package: "pkl-swift")]
+    ),
+    .target(
       name: "ViinoviAdapters",
       dependencies: [
         "ViinoviCore",
+        "ViinoviWorkflow",
         "StructuralFingerprint",
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
         .product(name: "NIOPosix", package: "swift-nio"),
@@ -39,7 +44,6 @@ let package = Package(
         .product(name: "SotoSignerV4", package: "soto-core"),
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Crypto", package: "swift-crypto"),
-        .product(name: "PklSwift", package: "pkl-swift"),
         .product(name: "Logging", package: "swift-log"),
         .product(name: "GRDB", package: "GRDB.swift"),
       ],
@@ -53,6 +57,7 @@ let package = Package(
       dependencies: [
         "ViinoviCore",
         "ViinoviAdapters",
+        "ViinoviWorkflow",
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Hummingbird", package: "hummingbird"),
         .product(name: "ServiceLifecycle", package: "swift-service-lifecycle"),
@@ -61,7 +66,7 @@ let package = Package(
         .product(name: "Logging", package: "swift-log"),
       ]
     ),
-    .executableTarget(name: "ViinoviCLI"),
+    .executableTarget(name: "ViinoviCLI", dependencies: ["ViinoviCore", "ViinoviWorkflow"]),
     .testTarget(name: "ViinoviCoreTests", dependencies: ["ViinoviCore"]),
     .testTarget(
       name: "ViinoviServerTests",
@@ -69,6 +74,7 @@ let package = Package(
         "ViinoviCore",
         "ViinoviAdapters",
         "ViinoviServer",
+        "ViinoviWorkflow",
         .product(name: "AsyncHTTPClient", package: "async-http-client"),
         .product(name: "Crypto", package: "swift-crypto"),
         .product(name: "GRDB", package: "GRDB.swift"),

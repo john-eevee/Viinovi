@@ -94,7 +94,7 @@ private actor GraphServices: WorkflowStepExecutor, WorkflowUploads, WorkflowArti
 struct WorkflowPropertyTests {
   private let schema = URL(fileURLWithPath: #filePath)
     .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    .appendingPathComponent("Config/Workflow.pkl")
+    .appendingPathComponent("Config/workflow/Workflow.pkl")
   private let choices = Gen.int(in: 0...100).array(of: 1...10)
 
   // Each step selects two earlier outputs. The first step is the only root.

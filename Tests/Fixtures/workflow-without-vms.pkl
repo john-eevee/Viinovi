@@ -1,4 +1,4 @@
-amends "../../Config/Workflow.pkl"
+amends "../../Config/workflow/Workflow.pkl"
 
 workflow { id = "clean"; name = "Clean" }
 inputs {}

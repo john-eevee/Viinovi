@@ -1,20 +1,8 @@
 import Foundation
-import PklSwift
 import ViinoviCore
+import ViinoviWorkflow
 
 import _NIOFileSystem
-
-extension WorkflowDefinition {
-  static func load(path: String) async throws -> Self {
-    let options = EvaluatorOptions(
-      allowedModules: ["file:", "pkl:"], allowedResources: [], timeout: .seconds(5))
-    let definition = try await withEvaluator(options: options) { evaluator in
-      try await evaluator.evaluateModule(source: .path(path), as: Self.self)
-    }
-    try definition.validate()
-    return definition
-  }
-}
 
 extension WorkflowDefinition.Entrypoint {
   func resolve(in directory: URL, step: String) async throws -> GuestProgram {

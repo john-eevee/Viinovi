@@ -1,5 +1,5 @@
-package struct WorkflowDefinition: Decodable, Sendable {
-  struct Metadata: Decodable, Sendable {
+package struct WorkflowDefinition: Decodable, Equatable, Sendable {
+  struct Metadata: Decodable, Equatable, Sendable {
     let schemaVersion: Int
     let id: String
     let name: String
@@ -10,12 +10,12 @@ package struct WorkflowDefinition: Decodable, Sendable {
     let version: String?
   }
 
-  struct Fingerprint: Decodable, Sendable {
+  struct Fingerprint: Decodable, Equatable, Sendable {
     let algorithm: String
     let schemaVersion: UInt32
   }
 
-  struct Port: Decodable, Sendable {
+  struct Port: Decodable, Equatable, Sendable {
     let format: String
     let fingerprint: Fingerprint?
     let glob: String?
@@ -43,7 +43,7 @@ package struct WorkflowDefinition: Decodable, Sendable {
     case build(String)
   }
 
-  package struct Step: Decodable, Sendable {
+  package struct Step: Decodable, Equatable, Sendable {
     let microVM: String
     package let entrypoint: Entrypoint
     let inputs: [String: Port]

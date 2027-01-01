@@ -60,7 +60,7 @@ func loadCoverage() throws -> Coverage {
     throw ReportError(description: "Could not locate the SwiftPM coverage report")
   }
 
-  // SwiftPM exports only one test bundle. The server tests link all three backend
+  // SwiftPM exports only one test bundle. The server tests link all backend
   // targets, and the merged profile includes the runs from both test bundles.
   let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
   let products = directory.deletingLastPathComponent()
@@ -90,7 +90,7 @@ func loadCoverage() throws -> Coverage {
 func reportCoverage() throws {
   let coverage = try loadCoverage()
   let prefix = URL(fileURLWithPath: "Sources").standardizedFileURL.path + "/"
-  let targets = ["ViinoviCore", "ViinoviAdapters", "ViinoviServer"]
+  let targets = ["ViinoviCore", "ViinoviWorkflow", "ViinoviAdapters", "ViinoviServer"]
   var files: [String: Lines] = [:]
   for file in coverage.data.first?.files ?? [] where file.filename.hasPrefix(prefix) {
     let path = String(file.filename.dropFirst(prefix.count))
