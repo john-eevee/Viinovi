@@ -1,6 +1,6 @@
 amends "../../Config/Workflow.pkl"
 
-header { id = "alignment"; name = "Short-read alignment" }
+workflow { id = "alignment"; name = "Short-read alignment" }
 microVMs { ["tools"] { image = "virtiofs-alignment.cpio.gz" } }
 inputs {
   ["reference"] { format = "fasta" }

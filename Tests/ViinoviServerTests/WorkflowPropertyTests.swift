@@ -147,7 +147,7 @@ struct WorkflowPropertyTests {
     }
     let module = """
       amends "\(schema.absoluteString)"
-      header { id = "graph"; name = "Graph" }
+      workflow { id = "graph"; name = "Graph" }
       local file = new Port { format = "json" }
       microVMs { ["vm"] { image = "vm.img" } }
       steps {

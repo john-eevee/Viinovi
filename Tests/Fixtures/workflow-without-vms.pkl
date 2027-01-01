@@ -1,6 +1,6 @@
 amends "../../Config/Workflow.pkl"
 
-header { id = "clean"; name = "Clean" }
+workflow { id = "clean"; name = "Clean" }
 inputs {}
 outputs {}
 steps {

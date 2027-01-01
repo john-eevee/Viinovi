@@ -24,8 +24,17 @@ struct WorkflowTests {
   @Test func loadsExample() async throws {
     let workflow = try await WorkflowDefinition.load(
       path: root.appendingPathComponent("Examples/workflow.pkl").path)
-    #expect(workflow.header.id == "sequence-summary")
-    #expect(workflow.header.schemaVersion == 1)
+    #expect(workflow.workflow.id == "sequence-summary")
+    #expect(workflow.workflow.name == "Sequence summary")
+    #expect(workflow.workflow.schemaVersion == 1)
+    #expect(
+      workflow.workflow.description
+        == "Clean a FASTA file and combine the sequences with their statistics.")
+    #expect(workflow.workflow.author == "The Viinovi Authors")
+    #expect(workflow.workflow.license == "FUNR v1.0")
+    #expect(
+      workflow.workflow.url == "https://github.com/viinovi/viinovi/blob/main/Examples/workflow.pkl")
+    #expect(workflow.workflow.version == "1.0.0")
     #expect(workflow.microVMs["analysis"] == .image("images/analysis.img"))
     #expect(workflow.microVMs["reporting"] == .build("build/reporting.pkl"))
     #expect(workflow.steps["clean"]?.microVM == "analysis")
@@ -49,6 +58,25 @@ struct WorkflowTests {
         edge("stats", "table", "report", "table"),
         edge("report", "summary", "workflow", "summary"),
       ])
+  }
+
+  @Test func loadsPartialMetadata() async throws {
+    let definition = try await WorkflowDefinition.load(
+      path: root.appendingPathComponent("Tests/Fixtures/partial-metadata.pkl").path)
+    #expect(definition.workflow.author == "Alignment team")
+    #expect(definition.workflow.version == "2026.04")
+    #expect(definition.workflow.license == nil)
+    #expect(definition.workflow.url == nil)
+  }
+
+  @Test func defaultsOmittedMetadataToNil() async throws {
+    let definition = try await WorkflowDefinition.load(
+      path: root.appendingPathComponent("Tests/Fixtures/alignment.pkl").path)
+    #expect(definition.workflow.description == nil)
+    #expect(definition.workflow.author == nil)
+    #expect(definition.workflow.license == nil)
+    #expect(definition.workflow.url == nil)
+    #expect(definition.workflow.version == nil)
   }
 
   @Test(arguments: [

@@ -1,6 +1,6 @@
 extension WorkflowDefinition {
   package enum ValidationError: Error, Equatable, CustomStringConvertible {
-    case invalidHeader
+    case invalidMetadata
     case reservedStep
     case invalidEntrypoint(String)
     case unknownMicroVM(step: String, name: String)
@@ -18,7 +18,7 @@ extension WorkflowDefinition {
 
     package var description: String {
       switch self {
-      case .invalidHeader: "Expected schema version 1 and a nonempty workflow ID and name"
+      case .invalidMetadata: "Expected schema version 1 and a nonempty workflow ID and name"
       case .reservedStep: "The step name 'workflow' is reserved for workflow inputs and outputs"
       case .invalidEntrypoint(let step): "Invalid entrypoint for step '\(step)'"
       case .unknownMicroVM(let step, let name):
@@ -39,8 +39,8 @@ extension WorkflowDefinition {
   }
 
   package func validate() throws {
-    guard header.schemaVersion == 1, !header.id.isEmpty, !header.name.isEmpty else {
-      throw ValidationError.invalidHeader
+    guard workflow.schemaVersion == 1, !workflow.id.isEmpty, !workflow.name.isEmpty else {
+      throw ValidationError.invalidMetadata
     }
     try validateSteps()
 

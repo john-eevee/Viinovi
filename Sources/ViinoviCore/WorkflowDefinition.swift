@@ -1,9 +1,13 @@
 package struct WorkflowDefinition: Decodable, Sendable {
-  struct Header: Decodable, Sendable {
+  struct Metadata: Decodable, Sendable {
     let schemaVersion: Int
     let id: String
     let name: String
     let description: String?
+    let author: String?
+    let license: String?
+    let url: String?
+    let version: String?
   }
 
   struct Fingerprint: Decodable, Sendable {
@@ -60,7 +64,7 @@ package struct WorkflowDefinition: Decodable, Sendable {
     package var description: String { "\(source) -> \(destination)" }
   }
 
-  let header: Header
+  let workflow: Metadata
   let inputs: [String: Port]
   let outputs: [String: Port]
   let microVMs: [String: MicroVM]

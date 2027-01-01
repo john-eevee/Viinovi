@@ -61,9 +61,14 @@ in one or more FASTA files and returns a single CSV file.
 ```pkl
 amends "Config/Workflow.pkl"
 
-header {
+workflow {
   id = "count-fasta"
   name = "Count FASTA records"
+  description = "Count records across all input FASTA files."
+  author = "The Viinovi Authors"
+  license = "FUNR v1.0"
+  url = "https://github.com/viinovi/viinovi/blob/main/Docs/workflows.md"
+  version = "1.0.0"
 }
 
 microVMs {
@@ -102,8 +107,15 @@ edges {
 Run `pkl eval -f json count.pkl` to inspect your definition. If you move
 the file, adjust `amends` relative to its new location. viinovi currently
 loads the [local schema](https://github.com/john-eevee/Viinovi/blob/main/Config/Workflow.pkl) and built-in Pkl modules.
-Keep the workflow ID stable across runs. The header defaults to schema
-version 1 and accepts an optional `description`.
+
+The `workflow` block requires a nonempty `id` and `name`. Keep the ID stable
+across runs. The `schemaVersion` field identifies the Pkl schema and defaults
+to 1.
+
+You can use `description` to summarize the workflow, `author` to credit its
+creator, `license` to name its license and `url` to link to its source.
+The `version` field identifies the workflow release. All five fields are
+optional strings and default to `null`.
 
 ### Connect steps
 

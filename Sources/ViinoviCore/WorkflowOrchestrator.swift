@@ -107,7 +107,7 @@ package struct WorkflowOrchestrator: Sendable {
       try validateNames(members.keys, port: port, at: endpoint)
     }
     return WorkflowRun(
-      id: runID, workflowID: workflow.header.id, inputs: initial, steps: completed,
+      id: runID, workflowID: workflow.workflow.id, inputs: initial, steps: completed,
       outputs: handoffs["workflow", default: [:]])
   }
 

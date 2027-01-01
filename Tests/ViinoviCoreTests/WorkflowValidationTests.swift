@@ -18,8 +18,9 @@ struct WorkflowValidationTests {
 
   private let file = Port(format: "fasta", fingerprint: nil)
   private let microVMs: [String: WorkflowDefinition.MicroVM] = ["analysis": .image("analysis.img")]
-  private let header = WorkflowDefinition.Header(
-    schemaVersion: 1, id: "example", name: "Example", description: nil)
+  private let metadata = WorkflowDefinition.Metadata(
+    schemaVersion: 1, id: "example", name: "Example", description: nil,
+    author: nil, license: nil, url: nil, version: nil)
 
   private func graph(
     _ edges: [Edge], source: Port? = nil, target: Port? = nil
@@ -28,7 +29,7 @@ struct WorkflowValidationTests {
       microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["input": target ?? file],
       outputs: ["data": file])
     return WorkflowDefinition(
-      header: header, inputs: ["raw": source ?? file], outputs: ["result": file],
+      workflow: metadata, inputs: ["raw": source ?? file], outputs: ["result": file],
       microVMs: microVMs, steps: ["clean": clean], edges: edges)
   }
 
@@ -88,7 +89,7 @@ struct WorkflowValidationTests {
     let step = WorkflowDefinition.Step(
       microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: [:], outputs: [:])
     let workflow = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      workflow: metadata, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["workflow": step], edges: [])
     #expect(throws: ValidationError.reservedStep) { try workflow.validate() }
   }
@@ -99,7 +100,7 @@ struct WorkflowValidationTests {
       microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: [:],
       outputs: ["data": invalid])
     let workflow = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      workflow: metadata, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["clean": step], edges: [])
     #expect(throws: ValidationError.invalidSelector(Endpoint(node: "clean", port: "data"))) {
       try workflow.validate()
@@ -108,7 +109,7 @@ struct WorkflowValidationTests {
       microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["../data": file],
       outputs: [:])
     let unsafe = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      workflow: metadata, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["clean": input], edges: [])
     #expect(throws: ValidationError.invalidSelector(Endpoint(node: "clean", port: "../data"))) {
       try unsafe.validate()
@@ -120,7 +121,7 @@ struct WorkflowValidationTests {
       microVM: "analysis", entrypoint: .init(command: ["true"]), inputs: ["input": file],
       outputs: ["data": file])
     let workflow = WorkflowDefinition(
-      header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+      workflow: metadata, inputs: [:], outputs: [:], microVMs: microVMs,
       steps: ["a": step, "b": step, "c": step],
       edges: [
         edge("c", "data", "a", "input"),
@@ -145,7 +146,7 @@ struct WorkflowValidationTests {
       let step = WorkflowDefinition.Step(
         microVM: "analysis", entrypoint: entrypoint, inputs: [:], outputs: [:])
       let workflow = WorkflowDefinition(
-        header: header, inputs: [:], outputs: [:], microVMs: microVMs,
+        workflow: metadata, inputs: [:], outputs: [:], microVMs: microVMs,
         steps: ["clean": step], edges: [])
       #expect(throws: ValidationError.invalidEntrypoint("clean")) { try workflow.validate() }
     }

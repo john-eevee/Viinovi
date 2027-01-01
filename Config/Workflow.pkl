@@ -1,10 +1,15 @@
 module Workflow
 
-class Header {
+class Metadata {
   schemaVersion: Int(this == 1) = 1
   id: String(!isEmpty)
   name: String(!isEmpty)
   description: String? = null
+  author: String? = null
+  license: String? = null
+  url: String? = null
+  /// Workflow release identifier.
+  version: String? = null
 }
 
 class Fingerprint {
@@ -58,7 +63,7 @@ class Edge {
   to: Endpoint
 }
 
-header: Header
+workflow: Metadata
 inputs: Ports
 outputs: Ports
 microVMs: Mapping<String(!isBlank), MicroVM((image != null) != (build != null))>(!isEmpty)

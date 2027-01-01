@@ -1,9 +1,13 @@
 amends "../Config/Workflow.pkl"
 
-header {
+workflow {
   id = "sequence-summary"
   name = "Sequence summary"
   description = "Clean a FASTA file and combine the sequences with their statistics."
+  author = "The Viinovi Authors"
+  license = "FUNR v1.0"
+  url = "https://github.com/viinovi/viinovi/blob/main/Examples/workflow.pkl"
+  version = "1.0.0"
 }
 
 local sequences = new Port {
