@@ -34,24 +34,18 @@ namespace isolation support. You also need static BusyBox, `cpio`, `gzip`,
 the [development tools](https://github.com/john-eevee/Viinovi/blob/main/CONTRIBUTING.md) and a guest kernel with devtmpfs,
 virtio PCI, virtio console, FUSE and virtiofs built in.
 
-Run the dependency check first. It inspects your OS and host, reports anything
-missing and prints installation instructions for Ubuntu/Debian, Arch, Fedora
-and other Linux distributions. On macOS it explains that the smoke test needs
-a Linux x86-64 host with KVM.
+From the repository root, run the guest smoke tests. The runner checks
+dependencies, builds the initramfs and fingerprint library, and runs both
+the workflow and guest command tests.
 
 ```sh
-sh Scripts/check-virtiofs-deps.sh
+./Scripts/run-virtiofs-smoke.sh
 ```
 
-Substitute your local paths for BusyBox, the kernel and the daemon.
-
-```sh
-BUSYBOX=/usr/bin/busybox sh Scripts/prepare-virtiofs-smoke.sh
-VIINOVI_VIRTIOFS_SMOKE=1 \
-  VIINOVI_VM_KERNEL=/path/to/vmlinuz \
-  VIINOVI_VIRTIOFSD=/usr/lib/virtiofsd \
-  swift test --force-resolved-versions --filter virtioFSSmoke
-```
+The runner looks for the running kernel under `/usr/lib/modules` and
+`/boot`. Set `VIINOVI_VM_KERNEL` to a compatible kernel image if your
+kernel needs modules for virtiofs. Set `BUSYBOX` and `VIINOVI_VIRTIOFSD`
+to override the detected executables.
 
 Check that `virtioFSSmoke` **passed**. The test checks that both consumers
 received the same two artifacts and that the fingerprinted file

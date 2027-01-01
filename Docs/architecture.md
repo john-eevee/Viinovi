@@ -197,20 +197,18 @@ on success, reuse, failure or cancellation.
 
 ### Real guest smoke test
 
-From the repository root, run `sh Scripts/check-virtiofs-deps.sh` to check
-the host prerequisites and print OS-specific installation instructions for
-anything missing. Then build the test initramfs with a static BusyBox
-that includes mount and poweroff. Use a Linux kernel with devtmpfs,
-virtio PCI, virtio console, FUSE and virtiofs built in. Set these paths
-to the local binaries and kernel before running the test.
+From the repository root, run the guest smoke tests. The runner checks
+host prerequisites, prepares the BusyBox initramfs and builds the Rust
+fingerprint library. It uses the running kernel by default. The kernel
+needs devtmpfs, virtio PCI, virtio console, FUSE and virtiofs built in.
 
 ```sh
-BUSYBOX=/usr/bin/busybox sh Scripts/prepare-virtiofs-smoke.sh
-VIINOVI_VIRTIOFS_SMOKE=1 \
-  VIINOVI_VM_KERNEL=/path/to/vmlinuz \
-  VIINOVI_VIRTIOFSD=/usr/lib/virtiofsd \
-  swift test --force-resolved-versions --filter 'virtioFSSmoke|guestCommandPreservesArguments'
+./Scripts/run-virtiofs-smoke.sh
 ```
+
+Set `VIINOVI_VM_KERNEL`, `VIINOVI_VIRTIOFSD` or `BUSYBOX` to supply custom
+paths. For a dependency check alone, run `sh Scripts/check-virtiofs-deps.sh`
+with `VIINOVI_VM_KERNEL` set.
 
 The workflow test uses three KVM guests and a test object store. It checks
 that the script file, one-liner and block produce a fingerprinted JSON

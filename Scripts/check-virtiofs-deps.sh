@@ -240,9 +240,7 @@ if [ "$problems" -gt 0 ]; then
 fi
 
 say ""
-say "All prerequisites found. Build the initramfs and run the smoke test:"
-say "  BUSYBOX=$busybox sh Scripts/prepare-virtiofs-smoke.sh"
-say "  VIINOVI_VIRTIOFS_SMOKE=1 \\"
-say "    VIINOVI_VM_KERNEL=$kernel \\"
-say "    VIINOVI_VIRTIOFSD=$virtiofsd \\"
-say "    swift test --force-resolved-versions --filter virtioFSSmoke"
+say "All prerequisites found."
+if [ "${0##*/}" = check-virtiofs-deps.sh ]; then
+  say "Run both guest smoke tests with ./Scripts/run-virtiofs-smoke.sh"
+fi
