@@ -55,11 +55,16 @@ memory. For a second example using Minimap2, see the
 
 ## Write your own workflow
 
-Save this example as `count.pkl` at the repository root. It counts records
-in one or more FASTA files and returns a single CSV file.
+### Use a released schema
+
+Save this example as `count.pkl` in any directory. It uses the public
+[workflow 0.1.0 package](https://github.com/viinovi/workflow/releases/tag/workflow-v0.1.0)
+to describe a step that counts records across one or more FASTA files and
+writes a single CSV file. You only need [Pkl](https://pkl-lang.org/main/current/pkl-cli/index.html#installation)
+to inspect the definition.
 
 ```pkl
-amends "Config/Workflow.pkl"
+amends "package://github.com/viinovi/workflow/releases/download/workflow-v0.1.0/workflow@0.1.0::sha256:397377a2faec9d24979d742f3501361d3c57e3d213ecb29eeebe85b8053b016b#/Workflow.pkl"
 
 workflow {
   id = "count-fasta"
@@ -104,13 +109,40 @@ edges {
 }
 ```
 
-Run `pkl eval -f json count.pkl` to inspect your definition. If you move
-the file, adjust `amends` relative to its new location. viinovi currently
-loads the [local schema](https://github.com/john-eevee/Viinovi/blob/main/Config/Workflow.pkl) and built-in Pkl modules.
+From the directory containing `count.pkl`, inspect the expanded workflow.
+
+```sh
+pkl eval -f json count.pkl
+```
+
+Look for `workflow.schemaVersion` set to 1 and two edges connecting
+`workflow.raw` to `count.reads` and `count.table` to `workflow.counts`.
+If you have the viinovi CLI installed, check the graph as well.
+
+```sh
+viinovi-cli validate count.pkl
+```
+
+The CLI prints `ok` on success. Both commands work without the guest
+image. To run the step, provide `images/tools.img` with `awk` installed.
+
+On first use, Pkl downloads the package anonymously and caches it. The
+SHA-256 in `amends` pins the metadata, which contains the ZIP checksum.
+Keep the entire line, including `#/Workflow.pkl`, when copying it from the
+release notes. viinovi accepts this exact package reference, local modules
+and the Pkl standard library. Set `VIINOVI_WORKFLOW_CACHE` to choose a
+separate cache for CLI validation.
+
+For local development, replace the first line with
+`amends "Config/workflow/Workflow.pkl"` when `count.pkl` is at the
+repository root. For other locations, use a path relative to `count.pkl`.
+See the [release procedure](workflow-releases.md) for publishing details.
+
+### Describe the workflow
 
 The `workflow` block requires a nonempty `id` and `name`. Keep the ID stable
-across runs. The `schemaVersion` field identifies the Pkl schema and defaults
-to 1.
+across runs. The `schemaVersion` field identifies the workflow format. It
+defaults to 1, the format supported by viinovi and package 0.1.0.
 
 You can use `description` to summarize the workflow, `author` to credit its
 creator, `license` to name its license and `url` to link to its source.

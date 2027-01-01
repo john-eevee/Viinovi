@@ -33,6 +33,7 @@ let site = KilnSite(
     Section("Guides") {
       Page("Architecture", "architecture.md")
       Page("Workflows", "workflows.md")
+      Page("Workflow releases", "workflow-releases.md")
       Page("Artifact Catalog", "artifact-catalog.md")
     }
     Link("Source", repositoryURL)

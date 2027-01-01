@@ -8,12 +8,14 @@ you trace a changed result back to the first output that differed.
 
 - `ViinoviCore` defines workflows, artifact models, services and the protocols
   they use for storage, persistence, fingerprinting and step execution.
-- `ViinoviAdapters` depends on Core. It loads Pkl workflows, runs microVMs,
+- `ViinoviWorkflow` loads and validates local and pinned Pkl workflows for
+  the CLI and adapters.
+- `ViinoviAdapters` depends on Core and Workflow. It runs microVMs,
   connects to SQLite and S3, and links the Rust fingerprint engine.
-- `ViinoviServer` depends on both targets. It reads server settings, connects
+- `ViinoviServer` depends on all three targets. It reads server settings, connects
   the services to their adapters and serves the HTTP routes as `viinovi-server`.
-- `ViinoviCLI` builds independently as `viinovi-cli`. It checks the server
-  through HTTP and has no dependencies on the other targets.
+- `ViinoviCLI` builds as `viinovi-cli` without the Rust engine. It checks
+  server health through HTTP and validates workflows locally.
 
 ## How the parts work together
 
@@ -32,7 +34,7 @@ you trace a changed result back to the first output that differed.
 For a walkthrough with a runnable example, see the [workflow guide](workflows.md).
 
 Start with the [sequence summary example](https://github.com/john-eevee/Viinovi/blob/main/Examples/workflow.pkl). It
-amends the [Pkl workflow schema](https://github.com/john-eevee/Viinovi/blob/main/Config/Workflow.pkl) and gives the
+amends the [Pkl workflow schema](https://github.com/viinovi/viinovi/blob/main/Config/workflow/Workflow.pkl) and gives the
 workflow a stable ID, name and optional description. Version 1 describes
 an acyclic graph. Each key in `steps` is a unique step name. Edges use
 that name to identify the node. Each named port carries one or more files.
