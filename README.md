@@ -63,5 +63,6 @@ back to the first step where it appeared and inspect what changed there.
 | [Contributing](CONTRIBUTING.md) | Development requirements, environment setup, issue reports and pull requests |
 | [Architecture](Docs/architecture.md) | How workflows, execution, storage, provenance and verification fit together |
 | [Workflows](Docs/workflows.md) | Write a Pkl workflow, run the example in microVMs and trace files between steps |
+| [Server API](Docs/server-api.md) | Submit workflows, run job graphs, inspect results and manage assets |
 | [Artifact Catalog](Docs/artifact-catalog.md) | How viinovi identifies stored outputs and checks their integrity |
 | [License](LICENSE) | Free Use, No Resale License (FUNR) v1.0 |

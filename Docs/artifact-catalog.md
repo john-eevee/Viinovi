@@ -161,6 +161,9 @@ reads. Single PUTs require whole-object SHA-256 metadata. Browser uploads
 need bucket CORS rules allowing PUT and the returned headers from the
 client's origin.
 
+Storage-backed requests require a bearer access token. See the
+[server API](server-api.md#deployment) for provider setup and owner assignment.
+
 ### Start an upload
 
 Send a JSON request to `POST /artifacts/uploads` with `sha256` (base64 of
@@ -570,10 +573,12 @@ erDiagram
 ```
 
 The repository enables foreign keys and migrates a fresh database to
-`PRAGMA user_version` 4 in a single transaction. Version 2 adds upload
+`PRAGMA user_version` 5 in a single transaction. Version 2 adds upload
 requests. Version 3 preserves existing verification rows and adds generation
 profiles for jobs that precede reference attachment. Version 4 indexes
 existing locations and adds the verified blob index and cleanup queue.
+Version 5 records ownership, deletion deadlines, asset links and run history.
+See the [server API](server-api.md) for identity and migration settings.
 Existing registrations keep their pinned versions. Only uploads verified
 through the new completion path populate the reuse index. The repository
 rejects unsupported versions. Existing prototype JSON snapshots require a separate import.

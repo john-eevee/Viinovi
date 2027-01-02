@@ -4,6 +4,8 @@ viinovi will connect every output to the step that produced it and the steps
 that consumed it. When you rerun an experiment, those connections will help
 you trace a changed result back to the first output that differed.
 
+See the [server API](server-api.md) for authenticated workflow submission, execution and history.
+
 ## Swift package targets
 
 - `ViinoviCore` defines workflows, artifact models, services and the protocols

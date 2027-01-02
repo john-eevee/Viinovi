@@ -5,6 +5,9 @@ and how those files move between steps. You can run the same Pkl definition
 with different inputs. viinovi records the actual files and fingerprints in
 the run result.
 
+See the [server API](server-api.md) to submit a bundle, run a graph or one
+target job, and inspect the results after a restart.
+
 ## Try the sequence summary
 
 The [example workflow](https://github.com/john-eevee/Viinovi/blob/main/Examples/workflow.pkl) counts FASTA records across
