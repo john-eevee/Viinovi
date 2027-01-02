@@ -1,11 +1,11 @@
 /// The executor gets a snapshot of the program, independent of the workflow directory.
-package enum GuestProgram: Equatable, Sendable {
+package enum GuestProgram: Codable, Equatable, Sendable {
   case command([String])
   case script(String, interpreter: String? = nil)
 }
 
 extension WorkflowDefinition {
-  package struct Entrypoint: Decodable, Equatable, Sendable {
+  package struct Entrypoint: Codable, Equatable, Sendable {
     package let command: [String]?
     package let script: String?
     package let file: String?

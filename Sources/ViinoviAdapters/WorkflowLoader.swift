@@ -39,13 +39,20 @@ extension WorkflowOrchestrator {
     executor: any WorkflowStepExecutor
   ) async throws {
     let definition = try await WorkflowDefinition.load(path: path)
-    let directory = URL(fileURLWithPath: path).deletingLastPathComponent()
-    var resolved: [String: GuestProgram] = [:]
-    for (name, step) in definition.steps {
-      resolved[name] = try await step.entrypoint.resolve(in: directory, step: name)
-    }
+    let resolved = try await definition.resolvePrograms(at: URL(fileURLWithPath: path))
     self.init(
       workflow: definition, programs: resolved, artifacts: artifacts, uploads: uploads,
       executor: executor)
+  }
+}
+
+extension WorkflowDefinition {
+  package func resolvePrograms(at path: URL) async throws -> [String: GuestProgram] {
+    let directory = path.deletingLastPathComponent()
+    var resolved: [String: GuestProgram] = [:]
+    for (name, step) in steps {
+      resolved[name] = try await step.entrypoint.resolve(in: directory, step: name)
+    }
+    return resolved
   }
 }

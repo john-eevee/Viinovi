@@ -1,24 +1,24 @@
-package struct WorkflowDefinition: Decodable, Equatable, Sendable {
-  struct Metadata: Decodable, Equatable, Sendable {
-    let schemaVersion: Int
-    let id: String
-    let name: String
-    let description: String?
-    let author: String?
-    let license: String?
-    let url: String?
-    let version: String?
+package struct WorkflowDefinition: Codable, Equatable, Sendable {
+  package struct Metadata: Codable, Equatable, Sendable {
+    package let schemaVersion: Int
+    package let id: String
+    package let name: String
+    package let description: String?
+    package let author: String?
+    package let license: String?
+    package let url: String?
+    package let version: String?
   }
 
-  struct Fingerprint: Decodable, Equatable, Sendable {
-    let algorithm: String
-    let schemaVersion: UInt32
+  package struct Fingerprint: Codable, Equatable, Sendable {
+    package let algorithm: String
+    package let schemaVersion: UInt32
   }
 
-  struct Port: Decodable, Equatable, Sendable {
-    let format: String
-    let fingerprint: Fingerprint?
-    let glob: String?
+  package struct Port: Codable, Equatable, Sendable {
+    package let format: String
+    package let fingerprint: Fingerprint?
+    package let glob: String?
 
     init(format: String, fingerprint: Fingerprint?, glob: String? = nil) {
       self.format = format
@@ -38,41 +38,49 @@ package struct WorkflowDefinition: Decodable, Equatable, Sendable {
     }
   }
 
-  package enum MicroVM: Decodable, Equatable, Sendable {
+  package enum MicroVM: Codable, Equatable, Sendable {
     case image(String)
     case build(String)
   }
 
-  package struct Step: Decodable, Equatable, Sendable {
-    let microVM: String
+  package struct Step: Codable, Equatable, Sendable {
+    package let microVM: String
     package let entrypoint: Entrypoint
-    let inputs: [String: Port]
-    let outputs: [String: Port]
+    package let inputs: [String: Port]
+    package let outputs: [String: Port]
   }
 
-  package struct Endpoint: Decodable, Hashable, Sendable, CustomStringConvertible {
+  package struct Endpoint: Codable, Hashable, Sendable, CustomStringConvertible {
     package let node: String
     package let port: String
 
     package var description: String { "\(node).\(port)" }
   }
 
-  package struct Edge: Decodable, Hashable, Sendable, CustomStringConvertible {
-    let source: Endpoint
-    let destination: Endpoint
+  package struct Edge: Codable, Hashable, Sendable, CustomStringConvertible {
+    package let source: Endpoint
+    package let destination: Endpoint
 
     package var description: String { "\(source) -> \(destination)" }
   }
 
-  let workflow: Metadata
-  let inputs: [String: Port]
-  let outputs: [String: Port]
-  let microVMs: [String: MicroVM]
+  package let workflow: Metadata
+  package let inputs: [String: Port]
+  package let outputs: [String: Port]
+  package let microVMs: [String: MicroVM]
   package let steps: [String: Step]
-  let edges: [Edge]
+  package let edges: [Edge]
 }
 
 extension WorkflowDefinition.MicroVM {
+  package func encode(to encoder: any Encoder) throws {
+    var values = encoder.container(keyedBy: CodingKeys.self)
+    switch self {
+    case .image(let path): try values.encode(path, forKey: .image)
+    case .build(let path): try values.encode(path, forKey: .build)
+    }
+  }
+
   private enum CodingKeys: String, CodingKey {
     case image, build
   }

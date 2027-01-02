@@ -11,11 +11,13 @@ extension WorkflowDefinition {
   private static let metadataURL = "https://" + packageURI.dropFirst("package://".count)
   private static let schema = NSRegularExpression.escapedPattern(for: schemaURI) + "$"
 
-  package static func load(path: String, cacheDir: String? = nil) async throws -> Self {
+  package static func load(
+    path: String, cacheDir: String? = nil, root: String? = nil
+  ) async throws -> Self {
     configurePklExecutable()
     let cacheDir = cacheDir ?? EvaluatorOptions.cacheDir
     do {
-      return try await evaluate(path: path, cacheDir: cacheDir)
+      return try await evaluate(path: path, cacheDir: cacheDir, root: root)
     } catch let error as PklError {
       let deniedDownload =
         error.message.contains("Refusing to read resource `\(metadataURL)`")
@@ -24,7 +26,7 @@ extension WorkflowDefinition {
       // Pkl 0.33 checks resource permissions on cache misses. Only the fixed schema
       // runs in this evaluator. Retry the user's workflow with resources disabled.
       try await cacheSchema(in: cacheDir)
-      return try await evaluate(path: path, cacheDir: cacheDir)
+      return try await evaluate(path: path, cacheDir: cacheDir, root: root)
     }
   }
 
@@ -47,10 +49,11 @@ extension WorkflowDefinition {
     }
   }
 
-  private static func evaluate(path: String, cacheDir: String) async throws -> Self {
+  private static func evaluate(path: String, cacheDir: String, root: String?) async throws -> Self {
     let options = EvaluatorOptions(
       allowedModules: ["file:", "pkl:", schema], allowedResources: [],
-      timeout: .seconds(5), cacheDir: cacheDir)
+      env: root == nil ? nil : [:], properties: root == nil ? nil : [:],
+      timeout: .seconds(5), rootDir: root, cacheDir: cacheDir)
     let definition = try await withEvaluator(options: options) { evaluator in
       try await evaluator.evaluateModule(source: .path(path), as: Self.self)
     }

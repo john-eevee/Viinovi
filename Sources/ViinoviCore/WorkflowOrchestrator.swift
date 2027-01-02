@@ -1,19 +1,28 @@
 import Foundation
 
 /// Evidence belongs to a run. The handle pins the exact bytes, size and storage revision.
-package struct WorkflowFile: Equatable, Sendable {
+package struct WorkflowFile: Codable, Equatable, Sendable {
   package let handle: ArtifactHandle
   package let fingerprint: FingerprintReference?
 }
 
-package struct WorkflowHandoff: Equatable, Sendable {
+package struct WorkflowHandoff: Codable, Equatable, Sendable {
   package let source: WorkflowDefinition.Endpoint
   package let destination: WorkflowDefinition.Endpoint
   package let files: [String: WorkflowFile]
+
+  package init(
+    source: WorkflowDefinition.Endpoint, destination: WorkflowDefinition.Endpoint,
+    files: [String: WorkflowFile]
+  ) {
+    self.source = source
+    self.destination = destination
+    self.files = files
+  }
 }
 
 package struct WorkflowRun: Sendable {
-  package struct Step: Sendable {
+  package struct Step: Codable, Sendable {
     package let inputs: [String: WorkflowHandoff]
     package let outputs: PortFiles<WorkflowFile>
   }
@@ -25,7 +34,7 @@ package struct WorkflowRun: Sendable {
   package let outputs: [String: WorkflowHandoff]
 }
 
-enum WorkflowError: Error, Equatable {
+package enum WorkflowError: Error, Equatable {
   case inputNames
   case invalidFiles(WorkflowDefinition.Endpoint)
   case outputNames(step: String)
@@ -37,8 +46,8 @@ enum WorkflowError: Error, Equatable {
 
 /// One validated workflow. Each invocation owns its own handoffs and step results.
 package struct WorkflowOrchestrator: Sendable {
-  private typealias Endpoint = WorkflowDefinition.Endpoint
-  private let workflow: WorkflowDefinition
+  typealias Endpoint = WorkflowDefinition.Endpoint
+  let workflow: WorkflowDefinition
   private let programs: [String: GuestProgram]
   private let artifacts: any WorkflowArtifacts
   private let uploads: any WorkflowUploads
@@ -82,21 +91,12 @@ package struct WorkflowOrchestrator: Sendable {
 
     while let name = ready.popLast() {
       try Task.checkCancellation()
-      guard let step = workflow.steps[name] else { throw WorkflowError.missingDependency }
+      guard workflow.steps[name] != nil else { throw WorkflowError.missingDependency }
       let incoming = handoffs[name, default: [:]]
-      let produced = try await execute(runID: runID, name: name, step: step, inputs: incoming)
-      let outputs: PortFiles<WorkflowFile>
-      do {
-        outputs = try await publish(produced, runID: runID, step: name, ports: step.outputs)
-      } catch {
-        try await executor.release(runID: runID, step: name)
-        throw error
-      }
-      try await executor.release(runID: runID, step: name)
-      try Task.checkCancellation()
+      let result = try await runStep(runID: runID, name: name, inputs: incoming)
       // Publish the whole step together, including fan-out, only after every output succeeds.
-      completed[name] = WorkflowRun.Step(inputs: incoming, outputs: outputs)
-      assign(outputs, from: name)
+      completed[name] = result
+      assign(result.outputs, from: name)
     }
     guard completed.count == workflow.steps.count else { throw WorkflowError.missingDependency }
     for (name, port) in workflow.outputs {
@@ -111,10 +111,33 @@ package struct WorkflowOrchestrator: Sendable {
       outputs: handoffs["workflow", default: [:]])
   }
 
-  private func bindInputs(_ inputs: PortFiles<ArtifactID>) async throws -> PortFiles<WorkflowFile> {
-    guard Set(inputs.keys) == Set(workflow.inputs.keys) else { throw WorkflowError.inputNames }
+  package func runStep(
+    runID: UUID, name: String, inputs: [String: WorkflowHandoff]
+  ) async throws -> WorkflowRun.Step {
+    guard let step = workflow.steps[name], Set(inputs.keys) == Set(step.inputs.keys) else {
+      throw WorkflowError.missingDependency
+    }
+    let produced = try await execute(runID: runID, name: name, step: step, inputs: inputs)
+    let outputs: PortFiles<WorkflowFile>
+    do {
+      outputs = try await publish(produced, runID: runID, step: name, ports: step.outputs)
+    } catch {
+      try await executor.release(runID: runID, step: name)
+      throw error
+    }
+    try await executor.release(runID: runID, step: name)
+    try Task.checkCancellation()
+    return WorkflowRun.Step(inputs: inputs, outputs: outputs)
+  }
+
+  package func bindInputs(
+    _ inputs: PortFiles<ArtifactID>, ports: Set<String>? = nil
+  ) async throws -> PortFiles<WorkflowFile> {
+    guard Set(inputs.keys) == (ports ?? Set(workflow.inputs.keys)) else {
+      throw WorkflowError.inputNames
+    }
     var initial: PortFiles<WorkflowFile> = [:]
-    for (name, port) in workflow.inputs {
+    for (name, port) in workflow.inputs where inputs[name] != nil {
       let endpoint = Endpoint(node: "workflow", port: name)
       guard let members = inputs[name] else { throw WorkflowError.inputNames }
       try validateNames(members.keys, port: port, at: endpoint)
@@ -167,7 +190,7 @@ package struct WorkflowOrchestrator: Sendable {
   }
 
   @discardableResult
-  private func validateNames(
+  func validateNames(
     _ names: some Collection<String>, port: WorkflowDefinition.Port, at endpoint: Endpoint
   ) throws -> OutputSelector? {
     guard !names.isEmpty, names.allSatisfy(OutputSelector.isSafeName) else {
