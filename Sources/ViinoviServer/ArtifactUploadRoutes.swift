@@ -26,7 +26,7 @@ private struct CompletedUpload: ResponseEncodable {
 }
 
 /// HTTP routes that expose upload coordination for direct-to-storage uploads.
-extension ArtifactUploads {
+extension API {
   /// Registers the direct-to-storage upload routes under `artifacts/uploads`.
   ///
   /// The routes are:
@@ -46,20 +46,20 @@ extension ArtifactUploads {
   /// number or JSON body produces a `400 Bad Request` response through `HTTPError`.
   ///
   /// - Parameter router: The router to which the upload routes are added.
-  func addRoutes(to router: Router<BasicRequestContext>) {
+  func addUploadRoutes(to router: Router<APIContext>) {
     let routes = router.group("artifacts/uploads")
     // Start an upload: reuse a verified blob, sign a single PUT or start multipart parts.
     routes.post { request, context in
       let upload = try await request.decode(as: ArtifactUpload.self, context: context)
-      let grant = try await begin(upload)
+      let grant = try await uploads(context).begin(upload)
       return EditedResponse(
         status: .created, headers: [.cacheControl: "no-store"], response: grant)
     }
 
     // Report multipart progress, or confirm publication with the artifact identifier.
     routes.get(":id") { request, context -> Response in
-      let id = try uploadID(context)
-      if let grant = try await progress(id) {
+      let id = try await uploadID(context)
+      if let grant = try await uploads(context).progress(id) {
         return try context.responseEncoder.encode(grant, from: request, context: context)
       }
       return try context.responseEncoder.encode(
@@ -68,21 +68,21 @@ extension ArtifactUploads {
 
     // Issue a presigned PUT URL for one multipart part.
     routes.post(":id/parts/:number") { _, context in
-      let id = try uploadID(context)
+      let id = try await uploadID(context)
       let number = try context.parameters.require("number", as: Int.self)
-      let part = try await signPart(id, number: number)
+      let part = try await uploads(context).signPart(id, number: number)
       return EditedResponse(headers: [.cacheControl: "no-store"], response: part)
     }
 
     // Verify the uploaded object and publish its artifact registration.
     routes.post(":id/complete") { _, context in
-      let artifact = try await complete(uploadID(context))
+      let artifact = try await uploads(context).complete(uploadID(context))
       return CompletedUpload(artifactID: artifact.rawValue)
     }
 
     // Abort an unfinished multipart upload and discard its reservation.
     routes.delete(":id") { _, context in
-      try await abort(uploadID(context))
+      try await uploads(context).abort(uploadID(context))
       return HTTPResponse.Status.noContent
     }
   }
@@ -92,11 +92,10 @@ extension ArtifactUploads {
   /// - Parameter context: The request context carrying the `id` path parameter.
   /// - Returns: The parsed upload reservation identifier.
   /// - Throws: `HTTPError(.badRequest)` when `id` is missing or is not a valid UUID string.
-  private func uploadID(_ context: BasicRequestContext) throws -> ArtifactID {
-    guard let id = UUID(uuidString: try context.parameters.require("id")) else {
-      throw HTTPError(.badRequest)
-    }
-    return ArtifactID(id)
+  private func uploadID(_ context: APIContext) async throws -> ArtifactID {
+    let id = try context.assetID()
+    try await repository.scoped(to: context.owner).requireAsset(id)
+    return id
   }
 }
 

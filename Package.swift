@@ -9,6 +9,7 @@ let package = Package(
     .executable(name: "viinovi-cli", targets: ["ViinoviCLI"]),
   ],
   dependencies: [
+    .package(url: "https://github.com/vapor/jwt-kit.git", from: "5.9.2"),
     .package(url: "https://github.com/swift-server/swift-service-lifecycle", from: "2.13.0"),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.106.1"),
     .package(url: "https://github.com/soto-project/soto-core.git", from: "7.18.0"),
@@ -55,6 +56,7 @@ let package = Package(
     .executableTarget(
       name: "ViinoviServer",
       dependencies: [
+        .product(name: "JWTKit", package: "jwt-kit"),
         "ViinoviCore",
         "ViinoviAdapters",
         "ViinoviWorkflow",
@@ -71,6 +73,7 @@ let package = Package(
     .testTarget(
       name: "ViinoviServerTests",
       dependencies: [
+        .product(name: "JWTKit", package: "jwt-kit"),
         "ViinoviCore",
         "ViinoviAdapters",
         "ViinoviServer",

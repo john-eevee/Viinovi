@@ -1,4 +1,5 @@
 import AsyncHTTPClient
+import Foundation
 import Hummingbird
 import Logging
 import ServiceLifecycle
@@ -9,10 +10,16 @@ import ViinoviCore
 enum ServerError: Error, CustomStringConvertible {
   /// The resolved server port is not an integer from `1` to `65535`.
   case invalidPort
+  case invalidIdentity
+  case invalidGrace
 
   /// A human-readable description of the error.
   var description: String {
-    "The server port must be an integer from 1 to 65535"
+    switch self {
+    case .invalidPort: "The server port must be an integer from 1 to 65535"
+    case .invalidGrace: "Deletion grace must be between one second and one year"
+    case .invalidIdentity: "Storage requires a valid OpenID Connect identity configuration"
+    }
   }
 }
 
@@ -40,9 +47,11 @@ func serve(environment: [String: String]) async throws {
   configuration.timeout.read = .seconds(120)
   let client = HTTPClient(configuration: configuration)
   do {
-    let app = try await makeApplication(environment: environment) { request in
-      try await executeS3Request(request, client: client)
-    }
+    let app = try await makeApplication(
+      environment: environment,
+      execute: { request in
+        try await executeS3Request(request, client: client)
+      })
     try await app.runService()
   } catch {
     try await client.shutdown()
@@ -56,11 +65,10 @@ func serve(environment: [String: String]) async throws {
 /// Loads settings with ``ServerConfiguration/load(environment:)`` and registers request
 /// logging and metrics middleware on the root router. `GET /health` always returns the
 /// plain-text body `ok`. When storage is configured, the application also registers the
-/// direct-to-storage upload routes through ``ArtifactUploads/addRoutes(to:)`` and the
-/// catalog and fingerprint routes through ``ArtifactCatalog/addFingerprintRoutes(to:)``.
+/// authenticated upload, artifact, fingerprint and workflow routes.
 /// Without storage, only the health route and middleware are exposed.
 ///
-/// Two background services run alongside the HTTP server when storage is configured:
+/// The server starts cleanup and fingerprint services and an optional workflow worker.
 /// ``ArtifactUploads`` retries redundant storage version cleanup every 60 seconds, and
 /// ``LocalFingerprintDispatcher`` owns the catalog's exclusive fingerprint worker lock and
 /// drains queued verification jobs. The server binds only to loopback `127.0.0.1` on the
@@ -68,6 +76,8 @@ func serve(environment: [String: String]) async throws {
 ///
 /// - Parameters:
 ///   - environment: Environment dictionary used to load the configuration and credentials.
+///   - identityFetch: Optional discovery and key transport for tests.
+///   - testExecutor: Optional injected executor for integration tests.
 ///   - execute: Transport used for signed S3 requests. The default uses
 ///     ``executeS3Request(_:client:)`` with the shared async HTTP client; tests inject a stub
 ///     bucket to exercise storage flows without network access.
@@ -77,13 +87,15 @@ func serve(environment: [String: String]) async throws {
 ///   connector, opening the SQLite catalog or registering routes.
 func makeApplication(
   environment: [String: String],
+  identityFetch: (@Sendable (String) async throws -> Data)? = nil,
+  testExecutor: (any WorkflowStepExecutor)? = nil,
   execute: @escaping S3ArtifactStorage.Execute = {
     try await executeS3Request($0, client: .shared)
   }
 ) async throws -> some ApplicationProtocol {
   let configuration = try await ServerConfiguration.load(environment: environment)
 
-  let router = Router()
+  let router = Router(context: APIContext.self)
   router.addMiddleware {
     LogRequestsMiddleware(.info)
     MetricsMiddleware()
@@ -95,13 +107,27 @@ func makeApplication(
     let storage = try S3ArtifactStorage(
       configuration: config, environment: environment, execute: execute
     )
-    let repository = try SQLiteArtifactRepository(path: config.catalogPath)
+    guard let identity = configuration.identity else { throw ServerError.invalidIdentity }
+    let provider = try IdentityProvider(settings: identity, fetch: identityFetch ?? fetchIdentity)
+    router.add(middleware: Authentication(verify: provider.verify))
+    let repository = try SQLiteArtifactRepository(
+      path: config.catalogPath, legacyOwner: identity.owner(identity.legacySubject))
     let uploads = ArtifactUploads(storage: storage, repository: repository)
-    uploads.addRoutes(to: router)
     services.append(uploads)
     let dispatcher = LocalFingerprintDispatcher(repository: repository, storage: storage)
     let catalog = ArtifactCatalog(repository: repository, storage: storage, dispatcher: dispatcher)
-    catalog.addFingerprintRoutes(to: router)
+    let worker = WorkflowWorker(
+      repository: repository, storage: storage, catalog: catalog, runner: configuration.runner,
+      executor: testExecutor)
+    let api = API(
+      repository: repository, storage: storage, catalog: catalog,
+      grace: configuration.deletionGraceSeconds ?? 604800, worker: worker)
+    api.addUploadRoutes(to: router)
+    api.addFingerprintRoutes(to: router)
+    api.addFingerprintHistory(to: router)
+    api.addAssetRoutes(to: router)
+    api.addWorkflowRoutes(to: router)
+    if configuration.runner != nil || testExecutor != nil { services.append(worker) }
     services.append(dispatcher)
   }
 
@@ -132,4 +158,18 @@ private func executeS3Request(
   // Large verification reads can take hours. Limit idle time rather than total duration.
   if request.method == .GET { return try await client.execute(request, deadline: .distantFuture) }
   return try await client.execute(request, timeout: .seconds(request.method == .POST ? 900 : 30))
+}
+
+private func fetchIdentity(_ url: String) async throws -> Data {
+  let client = HTTPClient(configuration: .init(redirectConfiguration: .disallow))
+  do {
+    let response = try await client.execute(HTTPClientRequest(url: url), timeout: .seconds(5))
+    guard response.status == .ok else { throw ServerError.invalidIdentity }
+    let bytes = try await response.body.collect(upTo: 1024 * 1024)
+    try await client.shutdown()
+    return Data(bytes.readableBytesView)
+  } catch {
+    try await client.shutdown()
+    throw error
+  }
 }

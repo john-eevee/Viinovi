@@ -23,9 +23,10 @@ private struct AcceptedJob: ResponseEncodable {
 ///
 /// The report exposes the job's identifiers, operation, profile and current status, plus the
 /// generated reference or terminal diagnostic detail when present.
-private struct JobReport: ResponseEncodable {
+struct JobReport: ResponseEncodable {
   /// The job identifier used to poll or cancel the job.
   let jobID: UUID
+  let createdAt: Date
   /// The logical identifier of the registration being fingerprinted.
   let artifactID: UUID
   /// The operation name, `generate` or `verify`.
@@ -49,6 +50,7 @@ private struct JobReport: ResponseEncodable {
   /// - Parameter job: The stored fingerprint job to project into a response body.
   init(_ job: FingerprintJob) {
     jobID = job.id.rawValue
+    createdAt = job.createdAt
     artifactID = job.artifact.id.rawValue
     switch job.operation {
     case .generate(let value):
@@ -71,24 +73,7 @@ private struct JobReport: ResponseEncodable {
   }
 }
 
-extension FingerprintJobStatus {
-  /// The stable lowercase JSON label for this job status.
-  fileprivate var label: String {
-    switch self {
-    case .queued: "queued"
-    case .running: "running"
-    case .generated: "generated"
-    case .matched: "matched"
-    case .mismatched: "mismatched"
-    case .inconclusive: "inconclusive"
-    case .failed: "failed"
-    case .cancelled: "cancelled"
-    case .superseded: "superseded"
-    }
-  }
-}
-
-extension ArtifactCatalog {
+extension API {
   /// Registers the asynchronous fingerprint routes for artifacts and jobs.
   ///
   /// The routes are:
@@ -107,7 +92,7 @@ extension ArtifactCatalog {
   /// by the `ArtifactCatalogError` conformance.
   ///
   /// - Parameter router: The router to which the fingerprint routes are added.
-  func addFingerprintRoutes(to router: Router<BasicRequestContext>) {
+  func addFingerprintRoutes(to router: Router<APIContext>) {
     // Start a generation job for an artifact using the requested format and mode.
     router.post("artifacts/:id/fingerprints") { request, context in
       let input = try await request.decode(as: GenerationRequest.self, context: context)
@@ -117,44 +102,55 @@ extension ArtifactCatalog {
       guard profile.specification != nil else {
         throw HTTPError(.badRequest, message: "Unsupported fingerprint format or mode")
       }
-      let id = ArtifactID(try identifier(context))
-      let job = try await generateFingerprint(id, profile: profile)
+      let id = try context.assetID()
+      try await repository.scoped(to: context.owner).requireAsset(id)
+      let job = try await catalog.generateFingerprint(id, profile: profile)
       return EditedResponse(status: .accepted, response: AcceptedJob(jobID: job.rawValue))
     }
 
     // Start a verification job comparing the artifact against its attached reference.
     router.post("artifacts/:id/verify") { _, context in
-      let job = try await verify(ArtifactID(try identifier(context)))
+      let id = try context.assetID()
+      try await repository.scoped(to: context.owner).requireAsset(id)
+      let job = try await catalog.verify(id)
       return EditedResponse(status: .accepted, response: AcceptedJob(jobID: job.rawValue))
     }
 
     // Report the current status and outcome of a fingerprint job.
     router.get("fingerprint-jobs/:id") { _, context in
-      let id = FingerprintJobID(try identifier(context))
+      let id = FingerprintJobID(try context.identifier())
+      let job = try await repository.scoped(to: context.owner).ownedJob(id)
       return EditedResponse(
-        headers: [.cacheControl: "no-store"], response: JobReport(try await repository.job(id))
+        headers: [.cacheControl: "no-store"], response: JobReport(job)
       )
     }
 
     // Cancel an unfinished fingerprint job and discard its pending execution.
     router.delete("fingerprint-jobs/:id") { _, context in
-      try await cancelFingerprintJob(FingerprintJobID(try identifier(context)))
+      let id = FingerprintJobID(try context.identifier())
+      _ = try await repository.scoped(to: context.owner).ownedJob(id)
+      try await catalog.cancelFingerprintJob(id)
       return HTTPResponse.Status.noContent
     }
   }
 
-  /// Parses the `id` path parameter as a UUID.
-  ///
-  /// Both artifact and fingerprint job routes use the `id` parameter name.
-  ///
-  /// - Parameter context: The request context carrying the path parameters.
-  /// - Returns: The parsed identifier value.
-  /// - Throws: `HTTPError(.badRequest)` when `id` is missing or is not a valid UUID string.
-  private func identifier(_ context: BasicRequestContext) throws -> UUID {
-    guard let id = UUID(uuidString: try context.parameters.require("id")) else {
-      throw HTTPError(.badRequest)
+  func addFingerprintHistory(to router: Router<APIContext>) {
+    router.get("fingerprint-jobs") { request, context in
+      try await fingerprintHistory(request, context: context, asset: nil)
     }
-    return id
+    router.get("artifacts/:id/fingerprint-jobs") { request, context in
+      try await fingerprintHistory(request, context: context, asset: context.assetID())
+    }
+  }
+
+  private func fingerprintHistory(
+    _ request: Request, context: APIContext, asset: ArtifactID?
+  ) async throws -> JSONResponse<Listing<JobReport>> {
+    let page = try request.page()
+    let status = request.uri.queryParameters["status"].map(String.init)
+    let jobs = try await repository.scoped(to: context.owner).fingerprintHistory(
+      asset: asset, status: status, page: page)
+    return JSONResponse(value: Listing(jobs.map { ($0.0, JobReport($0.1)) }, page: page))
   }
 }
 

@@ -157,6 +157,14 @@ struct S3ArtifactStorageTests {
     try await initial.queue.write { database in
       try database.execute(
         sql: """
+          DROP TABLE asset_usage;
+          DROP TABLE dependencies;
+          DROP TABLE job_runs;
+          DROP TABLE runs;
+          DROP TABLE jobs;
+          DROP TABLE workflows;
+          DROP TABLE asset_links;
+          DROP TABLE asset_owners;
           DROP TABLE artifact_uploads;
           DROP TABLE verified_blobs;
           DROP TABLE redundant_versions;
@@ -326,6 +334,12 @@ func s3TestEnvironment(in directory: URL) throws -> [String: String] {
   let config = directory.appendingPathComponent("server.pkl")
   let module = """
     amends "\(schema.path)"
+    identity = new Identity {
+      issuer = "https://issuer.example"
+      audience = "viinovi"
+      algorithms = new { "ES256" }
+      legacySubject = "alice"
+    }
     storage = new S3Storage {
       endpoint = "http://127.0.0.1:9000"
       bucket = "research"
@@ -344,7 +358,8 @@ struct ArtifactUploadRouteTests {
   @Test func disabledByDefaultAndRequiresCredentials() async throws {
     let app = try await makeApplication(environment: [:])
     try await app.test(.router) { client in
-      let response = try await client.execute(uri: "/artifacts/uploads", method: .post)
+      let response = try await client.execute(
+        uri: "/artifacts/uploads", method: .post, headers: try await TestIdentity.headers())
       #expect(response.status == .notFound)
     }
     let directory = try s3TestDirectory()
@@ -360,13 +375,15 @@ struct ArtifactUploadRouteTests {
     let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let settings = try s3TestEnvironment(in: directory)
-    let app = try await makeApplication(environment: settings) { request in
+    let app = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch
+    ) { request in
       #expect(request.method == .HEAD)
       return HTTPClientResponse(status: .notFound)
     }
     let signed = try await app.test(.router) { client in
       let response = try await client.execute(
-        uri: "/artifacts/uploads", method: .post,
+        uri: "/artifacts/uploads", method: .post, headers: try await TestIdentity.headers(),
         body: .init(bytes: try JSONEncoder().encode(upload))
       )
       #expect(response.status == .created)
@@ -376,22 +393,28 @@ struct ArtifactUploadRouteTests {
       #expect(grant.expiresInSeconds == 120)
       #expect(grant.url.path == "/research/artifacts/\(grant.uploadID.uuidString.lowercased())")
       let uri = "/artifacts/uploads/\(grant.uploadID)/complete"
-      let pending = try await client.execute(uri: uri, method: .post)
+      let pending = try await client.execute(
+        uri: uri, method: .post, headers: try await TestIdentity.headers())
       #expect(pending.status == .conflict)
       return grant
     }
-    let reopened = try await makeApplication(environment: settings) { _ in head() }
+    let reopened = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch
+    ) { _ in head() }
     try await reopened.test(.router) { client in
       let uri = "/artifacts/uploads/\(signed.uploadID)/complete"
-      let completed = try await client.execute(uri: uri, method: .post)
+      let completed = try await client.execute(
+        uri: uri, method: .post, headers: try await TestIdentity.headers())
       #expect(completed.status == .ok)
-      let retry = try await client.execute(uri: uri, method: .post)
+      let retry = try await client.execute(
+        uri: uri, method: .post, headers: try await TestIdentity.headers())
       #expect(retry.body == completed.body)
       let unknown = try await client.execute(
-        uri: "/artifacts/uploads/\(UUID())/complete", method: .post)
+        uri: "/artifacts/uploads/\(UUID())/complete", method: .post,
+        headers: try await TestIdentity.headers())
       #expect(unknown.status == .notFound)
       let bad = try await client.execute(
-        uri: "/artifacts/uploads", method: .post,
+        uri: "/artifacts/uploads", method: .post, headers: try await TestIdentity.headers(),
         body: .init(string: #"{"sha256":"AA==","byteCount":2}"#)
       )
       #expect(bad.status == .badRequest)

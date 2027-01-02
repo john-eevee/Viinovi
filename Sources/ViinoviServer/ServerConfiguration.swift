@@ -10,7 +10,7 @@ import ViinoviWorkflow
 /// into this type. Otherwise the defaults are port `8080` with storage disabled. The port
 /// may be overridden by `VIINOVI_PORT`, which must contain an integer from 1 to 65535.
 /// Storage settings come only from Pkl; omit `storage` or set it to `null` to disable
-/// S3-backed uploads.
+/// S3-backed uploads. With storage enabled, identity settings are required.
 struct ServerConfiguration: Decodable, Sendable {
   /// TCP port on which the HTTP server listens.
   ///
@@ -22,6 +22,9 @@ struct ServerConfiguration: Decodable, Sendable {
   /// `nil` when storage is omitted or `null`, which disables direct artifact uploads and
   /// the catalog-backed upload routes.
   let storage: S3Configuration?
+  let identity: IdentityConfiguration?
+  let deletionGraceSeconds: Int?
+  let runner: RunnerConfiguration?
 
   /// Loads server settings from environment variables and an optional Pkl module.
   ///
@@ -54,13 +57,19 @@ struct ServerConfiguration: Decodable, Sendable {
         try await evaluator.evaluateModule(source: .path(path), as: Self.self)
       }
     } else {
-      defaults = Self(port: 8080, storage: nil)
+      defaults = Self(
+        port: 8080, storage: nil, identity: nil, deletionGraceSeconds: 604800, runner: nil)
     }
 
+    if let grace = defaults.deletionGraceSeconds, !(1...31_536_000).contains(grace) {
+      throw ServerError.invalidGrace
+    }
     let value = reader.string(forKey: "viinovi.port", default: String(defaults.port))
     guard let port = Int(value), (1...65535).contains(port) else {
       throw ServerError.invalidPort
     }
-    return Self(port: port, storage: defaults.storage)
+    return Self(
+      port: port, storage: defaults.storage, identity: defaults.identity,
+      deletionGraceSeconds: defaults.deletionGraceSeconds, runner: defaults.runner)
   }
 }

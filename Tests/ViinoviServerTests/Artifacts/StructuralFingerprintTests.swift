@@ -97,7 +97,8 @@ struct JobResponse: Decodable {
 func waitForJob(_ client: some TestClientProtocol, id: UUID) async throws -> JobResponse {
   let deadline = ContinuousClock.now + .seconds(5)
   while ContinuousClock.now < deadline {
-    let response = try await client.execute(uri: "/fingerprint-jobs/\(id)", method: .get)
+    let response = try await client.execute(
+      uri: "/fingerprint-jobs/\(id)", method: .get, headers: try await TestIdentity.headers())
     #expect(response.status == .ok)
     let job = try JSONDecoder().decode(
       JobResponse.self, from: Data(response.body.readableBytesView))
@@ -112,6 +113,7 @@ private func submitGeneration(
 ) async throws -> UUID {
   let reply = try await client.execute(
     uri: "/artifacts/\(id.rawValue)/fingerprints", method: .post,
+    headers: try await TestIdentity.headers(),
     body: .init(string: #"{"format":"json"}"#)
   )
   #expect(reply.status == .accepted)
@@ -129,26 +131,34 @@ private func registerJSON(_ repository: SQLiteArtifactRepository) async throws -
 
 @Suite("Structural fingerprint jobs")
 struct StructuralFingerprintTests {
+  private func checkInvalidRequests(_ client: some TestClientProtocol, path: String) async throws {
+    let missing = try await client.execute(
+      uri: path + "/verify", method: .post, headers: try await TestIdentity.headers())
+    #expect(missing.status == .conflict)
+    let invalid = try await client.execute(
+      uri: path + "/fingerprints", method: .post, headers: try await TestIdentity.headers(),
+      body: .init(string: #"{"format":"json","mode":"read-multiset"}"#)
+    )
+    #expect(invalid.status == .badRequest)
+  }
+
   @Test func generatesAndVerifiesThroughServer() async throws {
     let directory = try s3TestDirectory()
     defer { try? FileManager.default.removeItem(at: directory) }
     let settings = try s3TestEnvironment(in: directory)
     let bucket = FingerprintBucket()
     let repository = try SQLiteArtifactRepository(
-      path: directory.appendingPathComponent("catalog.sqlite").path)
+      path: directory.appendingPathComponent("catalog.sqlite").path, legacyOwner: TestIdentity.owner
+    )
     let id = try await registerJSON(repository)
-    let application = try await makeApplication(environment: settings, execute: bucket.execute)
+    let application = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch, execute: bucket.execute)
     try await application.test(.router) { client in
       let path = "/artifacts/\(id.rawValue)"
-      let missing = try await client.execute(uri: path + "/verify", method: .post)
-      #expect(missing.status == .conflict)
-      let invalid = try await client.execute(
-        uri: path + "/fingerprints", method: .post,
-        body: .init(string: #"{"format":"json","mode":"read-multiset"}"#)
-      )
-      #expect(invalid.status == .badRequest)
+      try await checkInvalidRequests(client, path: path)
       let generate = try await client.execute(
-        uri: path + "/fingerprints", method: .post, body: .init(string: #"{"format":"json"}"#)
+        uri: path + "/fingerprints", method: .post, headers: try await TestIdentity.headers(),
+        body: .init(string: #"{"format":"json"}"#)
       )
       #expect(generate.status == .accepted)
       let created = try JSONDecoder().decode(
@@ -164,10 +174,12 @@ struct StructuralFingerprintTests {
       #expect(file.rootDigest == (try Fingerprinter(format: .json).digest(.bytes(jsonBytes))))
       #expect(file.artifactDigest == jsonDigest)
       let duplicate = try await client.execute(
-        uri: path + "/fingerprints", method: .post, body: .init(string: #"{"format":"json"}"#)
+        uri: path + "/fingerprints", method: .post, headers: try await TestIdentity.headers(),
+        body: .init(string: #"{"format":"json"}"#)
       )
       #expect(duplicate.status == .conflict)
-      let verify = try await client.execute(uri: path + "/verify", method: .post)
+      let verify = try await client.execute(
+        uri: path + "/verify", method: .post, headers: try await TestIdentity.headers())
       #expect(verify.status == .accepted)
       let verification = try JSONDecoder().decode(
         JobResponse.self, from: Data(verify.body.readableBytesView))
@@ -184,10 +196,12 @@ struct StructuralFingerprintTests {
     let settings = try s3TestEnvironment(in: directory)
     let bucket = FingerprintBucket(pauseFirstWrite: true)
     let repository = try SQLiteArtifactRepository(
-      path: directory.appendingPathComponent("catalog.sqlite").path)
+      path: directory.appendingPathComponent("catalog.sqlite").path, legacyOwner: TestIdentity.owner
+    )
     let first = try await registerJSON(repository)
     let second = try await registerJSON(repository)
-    let app = try await makeApplication(environment: settings, execute: bucket.execute)
+    let app = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch, execute: bucket.execute)
     try await app.test(.router) { client in
       let running = try await submitGeneration(first, client: client)
       let deadline = ContinuousClock.now + .seconds(5)
@@ -198,7 +212,9 @@ struct StructuralFingerprintTests {
       let queued = try await submitGeneration(second, client: client)
       #expect(try await repository.job(FingerprintJobID(queued)).status == .queued)
       for job in [queued, running, running] {
-        let reply = try await client.execute(uri: "/fingerprint-jobs/\(job)", method: .delete)
+        let reply = try await client.execute(
+          uri: "/fingerprint-jobs/\(job)", method: .delete,
+          headers: try await TestIdentity.headers())
         #expect(reply.status == .noContent)
         #expect(try await waitForJob(client, id: job).status == "cancelled")
       }
@@ -210,9 +226,13 @@ struct StructuralFingerprintTests {
       #expect(remaining["fingerprints/\(running.uuidString.lowercased()).json"] == nil)
       #expect(remaining[source.key] == jsonBytes)
       #expect(try await repository.inspect(second).fingerprint == nil)
-      let late = try await client.execute(uri: "/fingerprint-jobs/\(retry)", method: .delete)
+      let late = try await client.execute(
+        uri: "/fingerprint-jobs/\(retry)", method: .delete,
+        headers: try await TestIdentity.headers())
       #expect(late.status == .conflict)
-      let missing = try await client.execute(uri: "/fingerprint-jobs/\(UUID())", method: .delete)
+      let missing = try await client.execute(
+        uri: "/fingerprint-jobs/\(UUID())", method: .delete,
+        headers: try await TestIdentity.headers())
       #expect(missing.status == .notFound)
     }
   }
@@ -224,12 +244,15 @@ struct StructuralFingerprintTests {
     let bucket = FingerprintBucket()
     await bucket.replace(source.key, with: Data("different".utf8))
     let repository = try SQLiteArtifactRepository(
-      path: directory.appendingPathComponent("catalog.sqlite").path)
+      path: directory.appendingPathComponent("catalog.sqlite").path, legacyOwner: TestIdentity.owner
+    )
     let id = try await registerJSON(repository)
-    let app = try await makeApplication(environment: settings, execute: bucket.execute)
+    let app = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch, execute: bucket.execute)
     try await app.test(.router) { client in
       let result = try await client.execute(
         uri: "/artifacts/\(id.rawValue)/fingerprints", method: .post,
+        headers: try await TestIdentity.headers(),
         body: .init(string: #"{"format":"json"}"#)
       )
       #expect(result.status == .conflict)
@@ -246,8 +269,10 @@ struct StructuralFingerprintTests {
     let settings = try s3TestEnvironment(in: directory)
     let bucket = FingerprintBucket()
     let repository = try SQLiteArtifactRepository(
-      path: directory.appendingPathComponent("catalog.sqlite").path)
-    let app = try await makeApplication(environment: settings, execute: bucket.execute)
+      path: directory.appendingPathComponent("catalog.sqlite").path, legacyOwner: TestIdentity.owner
+    )
+    let app = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch, execute: bucket.execute)
     try await app.test(.router) { client in
       let future = FingerprintProfile(format: "json", algorithm: "structural", schemaVersion: 2)
       for profile in [future, jsonProfile] {
@@ -267,7 +292,9 @@ struct StructuralFingerprintTests {
           profile: profile
         )
         try await repository.attachFingerprint(saved, to: id)
-        let reply = try await client.execute(uri: "/artifacts/\(id.rawValue)/verify", method: .post)
+        let reply = try await client.execute(
+          uri: "/artifacts/\(id.rawValue)/verify", method: .post,
+          headers: try await TestIdentity.headers())
         let job = try JSONDecoder().decode(
           JobResponse.self, from: Data(reply.body.readableBytesView))
         let result = try await waitForJob(client, id: job.jobID)
@@ -285,7 +312,8 @@ struct StructuralFingerprintTests {
     let settings = try s3TestEnvironment(in: directory)
     let bucket = FingerprintBucket()
     let repository = try SQLiteArtifactRepository(
-      path: directory.appendingPathComponent("catalog.sqlite").path)
+      path: directory.appendingPathComponent("catalog.sqlite").path, legacyOwner: TestIdentity.owner
+    )
     let id = try await registerJSON(repository)
     let config = try await ServerConfiguration.load(environment: settings)
     let storage = try S3ArtifactStorage(
@@ -303,7 +331,8 @@ struct StructuralFingerprintTests {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
     let published = try await storage.publishFingerprint(encoder.encode(file), job: job)
-    let app = try await makeApplication(environment: settings, execute: bucket.execute)
+    let app = try await makeApplication(
+      environment: settings, identityFetch: TestIdentity.fetch, execute: bucket.execute)
     try await app.test(.router) { client in
       let result = try await waitForJob(client, id: job.rawValue)
       #expect(result.reference?.blob == published)
@@ -312,7 +341,9 @@ struct StructuralFingerprintTests {
         try await repository.finish(old, status: .failed(reason: "stale"))
       }
       await bucket.replace(published.location.key, with: Data("damaged".utf8))
-      let verify = try await client.execute(uri: "/artifacts/\(id.rawValue)/verify", method: .post)
+      let verify = try await client.execute(
+        uri: "/artifacts/\(id.rawValue)/verify", method: .post,
+        headers: try await TestIdentity.headers())
       let verification = try JSONDecoder().decode(
         JobResponse.self, from: Data(verify.body.readableBytesView))
       #expect(try await waitForJob(client, id: verification.jobID).status == "failed")

@@ -14,3 +14,31 @@ class S3Storage {
 }
 
 storage: S3Storage? = null
+
+/// Required with storage. The legacy subject owns pre-identity registrations.
+class Identity {
+  issuer: String(!isEmpty)
+  audience: String(!isEmpty)
+  algorithms: Listing<String> = new { "RS256" }
+  legacySubject: String(!isEmpty)
+}
+
+identity: Identity? = null
+deletionGraceSeconds: Int(isBetween(1, 31536000)) = 604800
+
+class PreparedImage {
+  disk: String? = null
+  kernel: String? = null
+  initramfs: String? = null
+}
+
+class Runner {
+  qemu: String(!isEmpty)
+  virtiofsd: String(!isEmpty)
+  workspace: String(!isEmpty)
+  timeoutSeconds: Int(isBetween(1, 86400)) = 600
+  images: Mapping<String, PreparedImage> = new {}
+  builds: Mapping<String, PreparedImage> = new {}
+}
+
+runner: Runner? = null
