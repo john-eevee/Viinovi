@@ -88,7 +88,7 @@ package struct ArtifactCatalog: Sendable {
   /// - Returns: Whether the comparable checksum matched, was unavailable or mismatched.
   /// - Throws: `ArtifactCatalogError.invalidated(_:)`, `.storageLocationMismatch`,
   ///   `.invalidStorageChecksum`, storage errors, `CancellationError` or repository errors.
-  func checksum(_ id: ArtifactID) async throws -> ChecksumVerification {
+  package func checksum(_ id: ArtifactID) async throws -> ChecksumVerification {
     let record = try await usableArtifact(id)
     return try await checkMetadata(record)
   }
@@ -347,7 +347,7 @@ package struct ArtifactCatalog: Sendable {
   /// - Throws: `ArtifactCatalogError.storageLocationMismatch` for a different receipt location,
   ///   `.transferMismatch` for any failed content or size check, storage errors,
   ///   `CancellationError` or file-system errors.
-  private func stage(
+  package func stage(
     _ blob: ArtifactBlob, storageChecksum: ArtifactDigest?
   ) async throws -> StagedArtifact {
     let directory = FileManager.default.temporaryDirectory

@@ -80,14 +80,14 @@ package protocol ArtifactStorage: Sendable {
 /// Owns a private staging directory. The consumer must discard it when finished.
 package struct StagedArtifact: Sendable {
   /// The file containing the downloaded payload.
-  let fileURL: URL
+  package let fileURL: URL
   /// The private staging directory that owns `fileURL` and must be removed as a whole.
   let directory: URL
 
   /// Removes the staging directory and everything it contains.
   ///
   /// - Throws: The file-system error if the directory cannot be removed.
-  func discard() throws {
+  package func discard() throws {
     try FileManager.default.removeItem(at: directory)
   }
 }

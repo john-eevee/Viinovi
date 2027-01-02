@@ -15,6 +15,12 @@ struct StructuralFingerprintFile: Codable, Sendable {
   let artifactDigest: ArtifactDigest
   /// The 32-byte BLAKE3 structural fingerprint root produced by the Rust engine.
   let rootDigest: Data
+
+  func validate(_ reference: FingerprintReference) throws {
+    guard profile == reference.profile, artifactDigest == reference.artifactDigest,
+      rootDigest.count == 32
+    else { throw ArtifactCatalogError.invalidReference }
+  }
 }
 
 /// Fingerprint worker backed by the native Rust structural fingerprint engine.

@@ -77,7 +77,7 @@ extension SQLiteArtifactRepository {
   }
 
   /// A reconstructed verification request row paired with its active claim token.
-  private struct Request {
+  struct Request {
     /// The stored job envelope with its current lifecycle status.
     let job: FingerprintJob
     /// The stored execution token, or `nil` when the request is unclaimed or finished.
@@ -95,7 +95,7 @@ extension SQLiteArtifactRepository {
   /// - Returns: The reconstructed job and optional claim token.
   /// - Throws: `ArtifactCatalogError.invalidCatalogState` for missing references or
   ///   contradictory outcome, claim and integrity states, plus decoding errors.
-  private func readRequest(_ row: Row) throws -> Request {
+  func readRequest(_ row: Row) throws -> Request {
     let record = try artifact(decode(row["artifact_id"]), from: row)
     let operation: FingerprintOperation
     if let profile: Data = row["generation_profile"] {
@@ -127,9 +127,9 @@ extension SQLiteArtifactRepository {
   ///
   /// Callers append `WHERE` and `ORDER BY` clauses. Only `artifact_id` and the joined columns
   /// are supplied by callers; `sequence` orders rows but is not decoded.
-  private var requestQuery: String {
+  var requestQuery: String {
     """
-    SELECT r.id, r.artifact_id, r.created_at, r.claim, r.outcome, r.finished_at,
+    SELECT r.sequence, r.id, r.artifact_id, r.created_at, r.claim, r.outcome, r.finished_at,
            r.generation_profile,
            a.registration, a.registered_at, a.integrity, f.reference
     FROM verification_requests AS r

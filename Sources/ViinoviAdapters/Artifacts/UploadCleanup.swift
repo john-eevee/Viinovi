@@ -14,6 +14,9 @@ extension ArtifactUploads: Service {
     do {
       try await cancelWhenGracefulShutdown {
         while !Task.isCancelled {
+          if let repository = repository as? SQLiteArtifactRepository {
+            try await repository.expireAssets()
+          }
           try await cleanRedundantVersions()
           try await Task.sleep(for: .seconds(60))
         }

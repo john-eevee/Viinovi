@@ -8,6 +8,16 @@ import ViinoviCore
 package struct SQLiteArtifactRepository: UploadRepository {
   /// Serialized GRDB queue used for every catalog read and write.
   let queue: DatabaseQueue
+  let owner: String
+
+  package func scoped(to owner: String) -> Self {
+    Self(queue: queue, owner: owner)
+  }
+
+  private init(queue: DatabaseQueue, owner: String) {
+    self.queue = queue
+    self.owner = owner
+  }
   /// JSON encoder for persisted catalog values.
   private let encoder = JSONEncoder()
   /// JSON decoder for persisted catalog values and observation evidence.
@@ -18,11 +28,12 @@ package struct SQLiteArtifactRepository: UploadRepository {
   /// - Parameter path: The SQLite database path, or `:memory:` for an in-memory catalog.
   /// - Throws: `ArtifactCatalogError.unsupportedCatalogVersion(_:)`, plus database and
   ///   migration errors.
-  package init(path: String) throws {
+  package init(path: String, legacyOwner: String = "") throws {
+    owner = legacyOwner
     var configuration = Configuration()
     configuration.busyMode = .timeout(5)
     queue = try DatabaseQueue(path: path, configuration: configuration)
-    try queue.write { try $0.migrate() }
+    try queue.write { try $0.migrate(legacyOwner: legacyOwner) }
   }
 
   /// Encodes a catalog value as JSON for persistence.
@@ -86,6 +97,10 @@ package struct SQLiteArtifactRepository: UploadRepository {
         encode(Date()), encode(ArtifactIntegrity.unverified), location,
       ]
     )
+    try database.execute(
+      sql: "INSERT OR IGNORE INTO asset_owners(id, owner) VALUES (?, ?)",
+      arguments: [encode(id), owner])
+    try linkExact(registration, id: id, in: database)
     if let reference = registration.fingerprint {
       try insertReference(reference, for: id, in: database)
     }
@@ -186,6 +201,7 @@ package struct SQLiteArtifactRepository: UploadRepository {
   ///   `.invalidCatalogState`, database or decoding errors.
   func usable(_ id: ArtifactID, in database: Database) throws -> ArtifactRecord {
     let record = try artifact(id, in: database)
+    guard try !isDeleting(id, in: database) else { throw ArtifactCatalogError.unavailable(id) }
     guard !record.integrity.isInvalidated else { throw ArtifactCatalogError.invalidated(id) }
     return record
   }

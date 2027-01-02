@@ -220,7 +220,10 @@ extension SQLiteArtifactRepository {
         database,
         sql: """
           SELECT location FROM redundant_versions AS r WHERE storage = ?
-          AND NOT EXISTS (SELECT 1 FROM artifacts WHERE location = r.location)
+          AND NOT EXISTS (
+            SELECT 1 FROM artifacts a JOIN asset_owners o ON o.id = a.id
+            WHERE a.location = r.location AND o.expired = 0
+          )
           """, arguments: [storage]
       ).map { try decode($0) }
     }
@@ -235,6 +238,13 @@ extension SQLiteArtifactRepository {
   /// - Throws: Encoding or database errors.
   package func finishCleanup(_ location: ArtifactLocation) async throws {
     try await queue.write { database in
+      try database.execute(
+        sql:
+          """
+          UPDATE asset_owners SET removed = 1
+          WHERE id IN (SELECT id FROM artifacts WHERE location = ?)
+          """,
+        arguments: [location.indexKey()])
       try database.execute(
         sql: "DELETE FROM redundant_versions WHERE location = ?", arguments: [location.indexKey()])
     }

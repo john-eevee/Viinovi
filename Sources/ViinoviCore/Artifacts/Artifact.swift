@@ -269,7 +269,7 @@ package struct ArtifactRecord: Codable, Equatable, Sendable {
   /// The immutable byte identity and descriptive metadata supplied at registration.
   package let registration: ArtifactRegistration
   /// When the registration was committed to the catalog.
-  let registeredAt: Date
+  package let registeredAt: Date
   /// The currently attached fingerprint reference, if one has been bound.
   package var fingerprint: FingerprintReference?
   /// The registration's current integrity state.
@@ -326,6 +326,7 @@ package enum ArtifactCatalogError: Error, Equatable, Sendable {
   case unknownArtifact(ArtifactID)
   /// The registration is quarantined and cannot be used for the requested operation.
   case invalidated(ArtifactID)
+  case unavailable(ArtifactID)
   /// Verification was requested for an artifact with no attached fingerprint reference.
   case missingReference(ArtifactID)
   /// A first fingerprint reference was requested or attached for an artifact that already has

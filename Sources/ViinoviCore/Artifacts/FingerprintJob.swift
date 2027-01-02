@@ -138,7 +138,7 @@ package struct FingerprintJob: Codable, Equatable, Sendable {
   /// The optional whole-object checksum captured at import, carried for integrity checks.
   let storageChecksum: ArtifactDigest?
   /// When the request was committed.
-  let createdAt: Date
+  package let createdAt: Date
   /// The current lifecycle state; defaults to `.queued` for a newly committed job.
   package var status: FingerprintJobStatus = .queued
   /// When the job committed a terminal status, or `nil` while it is active.
@@ -207,4 +207,21 @@ package protocol FingerprintPublisher: Sendable {
   /// - Returns: The pinned location, digest and byte count of the published blob.
   /// - Throws: Storage or configuration errors from the publisher.
   func publishFingerprint(_ bytes: Data, job: FingerprintJobID) async throws -> ArtifactBlob
+}
+
+extension FingerprintJobStatus {
+  /// The stable lowercase JSON label for this job status.
+  package var label: String {
+    switch self {
+    case .queued: "queued"
+    case .running: "running"
+    case .generated: "generated"
+    case .matched: "matched"
+    case .mismatched: "mismatched"
+    case .inconclusive: "inconclusive"
+    case .failed: "failed"
+    case .cancelled: "cancelled"
+    case .superseded: "superseded"
+    }
+  }
 }

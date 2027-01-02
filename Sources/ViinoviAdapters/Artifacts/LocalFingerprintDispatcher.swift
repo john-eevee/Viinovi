@@ -82,7 +82,7 @@ package actor LocalFingerprintDispatcher: FingerprintDispatcher, Service {
   package func run() async throws {
     // A second server must not recover a live worker's claims. The OS releases
     // this advisory lock when the owner exits, including on a process crash.
-    let descriptor = try acquireLock()
+    let descriptor = try repository.acquireLock("fingerprint")
     defer { close(descriptor) }
     try await repository.recoverInterruptedRequests()
     let pool = NIOThreadPool(numberOfThreads: 1)
@@ -97,27 +97,6 @@ package actor LocalFingerprintDispatcher: FingerprintDispatcher, Service {
       throw error
     }
     try await pool.shutdownGracefully()
-  }
-
-  /// Opens and exclusively locks the advisory lock file beside the SQLite catalog.
-  ///
-  /// Creates the file with owner-only permissions, refuses to follow symlinks and sets
-  /// close-on-exec. The lock is non-blocking, so a second dispatcher fails immediately
-  /// instead of waiting. The returned descriptor must stay open to hold the lock; closing it
-  /// or process exit releases the lock.
-  ///
-  /// - Returns: An open file descriptor holding the exclusive `flock` lock.
-  /// - Throws: `DispatcherError.lockUnavailable` when the file cannot be opened or the lock
-  ///   is already held.
-  private func acquireLock() throws -> Int32 {
-    let path = repository.queue.path + ".fingerprint.lock"
-    let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
-    guard descriptor >= 0 else { throw DispatcherError.lockUnavailable }
-    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
-      close(descriptor)
-      throw DispatcherError.lockUnavailable
-    }
-    return descriptor
   }
 
   /// Drains queued fingerprint requests until cancellation or a fatal error.
@@ -210,4 +189,28 @@ enum DispatcherError: Error {
   /// The exclusive advisory lock beside the catalog could not be opened or acquired,
   /// typically because another dispatcher already owns it.
   case lockUnavailable
+}
+
+extension SQLiteArtifactRepository {
+  /// Opens and exclusively locks the advisory lock file beside the SQLite catalog.
+  ///
+  /// Creates the file with owner-only permissions, refuses to follow symlinks and sets
+  /// close-on-exec. The lock is non-blocking, so a second dispatcher fails immediately
+  /// instead of waiting. The returned descriptor must stay open to hold the lock; closing it
+  /// or process exit releases the lock.
+  ///
+  /// - Returns: An open file descriptor holding the exclusive `flock` lock.
+  /// - Throws: `DispatcherError.lockUnavailable` when the file cannot be opened or the lock
+  ///   is already held.
+  func acquireLock(_ suffix: String) throws -> Int32 {
+    let path = queue.path + ".\(suffix).lock"
+    let descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0o600)
+    guard descriptor >= 0 else { throw DispatcherError.lockUnavailable }
+    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+      close(descriptor)
+      throw DispatcherError.lockUnavailable
+    }
+    return descriptor
+  }
+
 }

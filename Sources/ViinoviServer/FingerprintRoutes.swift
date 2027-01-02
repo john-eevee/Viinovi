@@ -171,7 +171,8 @@ extension ArtifactCatalogError: HTTPResponseError {
   package var status: HTTPResponse.Status {
     switch self {
     case .unknownArtifact, .unknownJob: .notFound
-    case .invalidated, .checksumMismatch, .missingReference, .referenceAlreadyAttached,
+    case .unavailable, .invalidated, .checksumMismatch, .missingReference,
+      .referenceAlreadyAttached,
       .generationInProgress, .jobAlreadyFinished:
       .conflict
     case .unsupportedProfile: .badRequest

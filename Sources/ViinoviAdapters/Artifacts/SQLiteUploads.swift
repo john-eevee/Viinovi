@@ -16,6 +16,8 @@ extension SQLiteArtifactRepository {
         sql: "INSERT INTO artifact_uploads(id, request) VALUES (?, ?)",
         arguments: [encode(id), encode(upload)]
       )
+      try database.execute(
+        sql: "INSERT INTO asset_owners(id, owner) VALUES (?, ?)", arguments: [encode(id), owner])
     }
   }
 
@@ -89,6 +91,7 @@ extension SQLiteArtifactRepository {
     try await queue.write { database in
       guard let pending = try pending(id, in: database), pending.multipart?.location == nil
       else { throw UploadError.invalidState }
+      try database.execute(sql: "DELETE FROM asset_owners WHERE id = ?", arguments: [encode(id)])
       try database.execute(
         sql: "DELETE FROM artifact_uploads WHERE id = ?", arguments: [encode(id)])
     }
