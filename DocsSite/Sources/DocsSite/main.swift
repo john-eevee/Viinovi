@@ -20,8 +20,8 @@ let site = KilnSite(
   theme: .custom(
     directory: "Theme",
     palette: .autoLightDark(
-      primary: Color("#061152"),
-      accent: Color("#fe6655")
+      primary: Color("#240c98"),
+      accent: Color("#0039e6")
     ),
     logo: "viinovi.svg",
     favicons: [FavIcon(type: .svg, path: "viinovi.svg")]

@@ -2,3 +2,18 @@
 .kiln-logo .kiln-logo-dark { display: none; }
 html[data-palette="dark"] .kiln-logo .kiln-logo-light { display: none; }
 html[data-palette="dark"] .kiln-logo .kiln-logo-dark { display: block; }
+
+/* Keep links readable against the dark page and navigation surfaces. */
+html[data-palette="dark"] {
+    --kiln-accent: #83acff;
+    --primary: #b3aaff;
+}
+
+.kiln-logo-text,
+.kiln-article h1 {
+    color: var(--primary);
+}
+
+.kiln-nav-link.kiln-current {
+    box-shadow: inset 3px 0 #00cefb;
+}
