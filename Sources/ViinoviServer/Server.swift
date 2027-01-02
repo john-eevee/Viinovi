@@ -12,12 +12,14 @@ enum ServerError: Error, CustomStringConvertible {
   case invalidPort
   case invalidIdentity
   case invalidGrace
+  case invalidEventRetention
 
   /// A human-readable description of the error.
   var description: String {
     switch self {
     case .invalidPort: "The server port must be an integer from 1 to 65535"
     case .invalidGrace: "Deletion grace must be between one second and one year"
+    case .invalidEventRetention: "Event retention must be a positive number of seconds"
     case .invalidIdentity: "Storage requires a valid OpenID Connect identity configuration"
     }
   }
@@ -111,7 +113,8 @@ func makeApplication(
     let provider = try IdentityProvider(settings: identity, fetch: identityFetch ?? fetchIdentity)
     router.add(middleware: Authentication(verify: provider.verify))
     let repository = try SQLiteArtifactRepository(
-      path: config.catalogPath, legacyOwner: identity.owner(identity.legacySubject))
+      path: config.catalogPath, legacyOwner: identity.owner(identity.legacySubject),
+      eventRetentionSeconds: configuration.eventRetentionSeconds)
     let uploads = ArtifactUploads(storage: storage, repository: repository)
     services.append(uploads)
     let dispatcher = LocalFingerprintDispatcher(repository: repository, storage: storage)

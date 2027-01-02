@@ -24,6 +24,7 @@ struct ServerConfiguration: Decodable, Sendable {
   let storage: S3Configuration?
   let identity: IdentityConfiguration?
   let deletionGraceSeconds: Int?
+  let eventRetentionSeconds: Int?
   let runner: RunnerConfiguration?
 
   /// Loads server settings from environment variables and an optional Pkl module.
@@ -58,18 +59,23 @@ struct ServerConfiguration: Decodable, Sendable {
       }
     } else {
       defaults = Self(
-        port: 8080, storage: nil, identity: nil, deletionGraceSeconds: 604800, runner: nil)
+        port: 8080, storage: nil, identity: nil, deletionGraceSeconds: 604800,
+        eventRetentionSeconds: nil, runner: nil)
     }
 
     if let grace = defaults.deletionGraceSeconds, !(1...31_536_000).contains(grace) {
       throw ServerError.invalidGrace
     }
+    let retention =
+      defaults.eventRetentionSeconds ?? SQLiteArtifactRepository.defaultEventRetentionSeconds
+    guard retention > 0 else { throw ServerError.invalidEventRetention }
     let value = reader.string(forKey: "viinovi.port", default: String(defaults.port))
     guard let port = Int(value), (1...65535).contains(port) else {
       throw ServerError.invalidPort
     }
     return Self(
       port: port, storage: defaults.storage, identity: defaults.identity,
-      deletionGraceSeconds: defaults.deletionGraceSeconds, runner: defaults.runner)
+      deletionGraceSeconds: defaults.deletionGraceSeconds, eventRetentionSeconds: retention,
+      runner: defaults.runner)
   }
 }

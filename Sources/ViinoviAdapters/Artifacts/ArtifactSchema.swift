@@ -7,7 +7,7 @@ extension Database {
   ///
   /// Reads `PRAGMA user_version` and applies each pending migration in fallthrough order. A
   /// fresh database creates the baseline schema and then applies every later migration, ending
-  /// at version 5. Callers run the migration inside a single write transaction so concurrent
+  /// at version 6. Callers run the migration inside a single write transaction so concurrent
   /// openers cannot observe a partially migrated schema.
   ///
   /// Migration steps triggered by the stored version:
@@ -18,7 +18,8 @@ extension Database {
   ///   queue, backfills existing locations from each stored registration, and sets
   ///   `PRAGMA user_version` to 4 without assuming old bytes were verified.
   /// - 4: adds ownership, deletion and workflow execution history.
-  /// - 5: does nothing.
+  /// - 5: adds the run status event log and its triggers.
+  /// - 6: does nothing.
   ///
   /// - Throws: `ArtifactCatalogError.unsupportedCatalogVersion(_:)` when the stored version is
   ///   unsupported, plus SQL and decoding errors.
@@ -62,8 +63,11 @@ extension Database {
           INSERT OR IGNORE INTO asset_owners(id, owner)
           SELECT id, ? FROM artifacts UNION SELECT id, ? FROM artifact_uploads
           """, arguments: [legacyOwner, legacyOwner])
-      try execute(sql: "PRAGMA user_version = 5")
+      fallthrough
     case 5:
+      try execute(sql: Self.runEventSchema)
+      try execute(sql: "PRAGMA user_version = 6")
+    case 6:
       break
     default:
       throw ArtifactCatalogError.unsupportedCatalogVersion(version ?? -1)

@@ -41,6 +41,7 @@ struct ArtifactCatalogPersistenceTests {
       INSERT INTO verification_requests
       SELECT sequence, id, artifact_id, created_at, claim, outcome, finished_at FROM newer_requests;
       DROP TABLE newer_requests;
+      DROP TABLE run_events;
       DROP TABLE asset_usage;
       DROP TABLE dependencies;
       DROP TABLE job_runs;

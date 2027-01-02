@@ -25,6 +25,8 @@ class Identity {
 
 identity: Identity? = null
 deletionGraceSeconds: Int(isBetween(1, 31536000)) = 604800
+/// How long workflow and job status events remain available for SSE replay.
+eventRetentionSeconds: Int(isPositive) = 604800
 
 class PreparedImage {
   disk: String? = null

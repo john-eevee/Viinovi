@@ -27,6 +27,7 @@ identity = new Identity {
 }
 
 deletionGraceSeconds = 604800
+eventRetentionSeconds = 604800
 ```
 
 Set the issuer to the exact HTTPS issuer in the provider metadata. Configure the
@@ -122,6 +123,44 @@ branches can finish. A successful job result stays readable even if the run fail
 The worker commits output evidence before releasing dependents. On restart it marks
 interrupted jobs failed and resumes eligible queued jobs. Start a new run to repeat
 an interrupted step.
+
+## Follow live status
+
+Use a bearer token with either Server-Sent Events endpoint.
+
+| Request | Stream |
+| --- | --- |
+| `GET /runs/{runID}/events` | One run and its jobs. Closes after the terminal status. |
+| `GET /runs/events?workflowID=…` | Active and future runs of one workflow revision. |
+| `GET /runs/events` | All active and future runs owned by the caller. |
+
+For example, follow the run ID from a 202 response.
+
+```sh
+curl -N -H "Authorization: Bearer $VIINOVI_TOKEN" \
+  "http://127.0.0.1:8080/runs/$RUN_ID/events"
+```
+
+The first `snapshot` contains a `runs` array. Each entry contains `workflowID`,
+`runID`, `status` and `jobs`. A job includes `jobID`, `jobRunID`, `step`,
+`status` and, when blocked, `blockedBy`. A single-run snapshot includes the
+requested run even if it has finished. The other feeds start with unfinished runs.
+
+Each subsequent `job-run.status` or `run.status` event carries the affected IDs,
+the new status and `recordedAt`. A job event also includes the step name.
+Read the result from the existing result endpoint after success.
+
+Save each SSE `id` after processing its event. On reconnect, send the last ID
+as `Last-Event-ID` on the same URL. The server replays later committed changes
+in order. IDs can have gaps. Set `eventRetentionSeconds` to a positive integer
+to control replay history. The default is 604800 seconds (seven days). Cleanup
+checks for expired events at startup and every minute.
+An expired or out-of-scope cursor produces a fresh snapshot. A malformed cursor
+returns 400. A single-run stream already at its terminal event returns 204.
+
+The server sends a heartbeat comment during idle periods and closes the stream
+when the access token expires. Reconnect with a fresh token and the last ID.
+In browsers, use streaming `fetch` to send the authorization header.
 
 ## Manage assets
 

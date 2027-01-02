@@ -1,3 +1,4 @@
 amends "../../Config/ServerConfig.pkl"
 
 port = 9000 + 1
+eventRetentionSeconds = 3600

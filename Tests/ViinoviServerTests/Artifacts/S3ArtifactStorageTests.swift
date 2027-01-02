@@ -157,6 +157,7 @@ struct S3ArtifactStorageTests {
     try await initial.queue.write { database in
       try database.execute(
         sql: """
+          DROP TABLE run_events;
           DROP TABLE asset_usage;
           DROP TABLE dependencies;
           DROP TABLE job_runs;

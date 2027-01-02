@@ -149,6 +149,10 @@ extension SQLiteArtifactRepository {
   ) async throws -> RunReceipt {
     let id = UUID()
     let executions = Dictionary(uniqueKeysWithValues: selected.map { ($0, UUID()) })
+    let waiting = Set(
+      revision.definition.edges.compactMap { edge in
+        selected.contains(edge.source.node) ? edge.destination.node : nil
+      })
     let now = Date().timeIntervalSince1970
     return try await queue.write { database in
       for files in inputs.values {
@@ -175,8 +179,12 @@ extension SQLiteArtifactRepository {
         ids[job.uuidString] = execution
         try database.execute(
           sql: """
-            INSERT INTO job_runs(id, run, job, status, created) VALUES (?, ?, ?, 'queued', ?)
-            """, arguments: [execution.uuidString, id.uuidString, job.uuidString, now])
+            INSERT INTO job_runs(id, run, job, status, created) VALUES (?, ?, ?, ?, ?)
+            """,
+          arguments: [
+            execution.uuidString, id.uuidString, job.uuidString,
+            waiting.contains(name) ? "waiting" : "queued", now,
+          ])
       }
       for edge in revision.definition.edges {
         guard let parent = executions[edge.source.node],
@@ -185,9 +193,6 @@ extension SQLiteArtifactRepository {
         try database.execute(
           sql: "INSERT OR IGNORE INTO dependencies(parent, child) VALUES (?, ?)",
           arguments: [parent.uuidString, child.uuidString])
-        try database.execute(
-          sql: "UPDATE job_runs SET status = 'waiting' WHERE id = ?",
-          arguments: [child.uuidString])
       }
       return RunReceipt(runID: id, jobRuns: ids)
     }

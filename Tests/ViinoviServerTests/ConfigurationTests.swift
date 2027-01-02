@@ -16,6 +16,15 @@ private func fixture(_ name: String) -> String {
   #expect(app.configuration.address == .hostname("127.0.0.1", port: 9001))
 }
 
+@Test func readsEventRetentionAndDefaultsToSevenDays() async throws {
+  let defaults = try await ServerConfiguration.load(environment: [:])
+  #expect(defaults.eventRetentionSeconds == 604800)
+  let settings = try await ServerConfiguration.load(environment: [
+    "VIINOVI_CONFIG": fixture("server.pkl")
+  ])
+  #expect(settings.eventRetentionSeconds == 3600)
+}
+
 @Test func environmentOverridesPklPort() async throws {
   let app = try await makeApplication(environment: [
     "VIINOVI_CONFIG": fixture("server.pkl"),

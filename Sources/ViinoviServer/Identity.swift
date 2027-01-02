@@ -18,6 +18,7 @@ struct IdentityConfiguration: Decodable, Sendable {
 struct APIContext: RequestContext {
   var coreContext: CoreRequestContextStorage
   var owner = ""
+  var expires = Date.distantFuture
   var maxUploadSize: Int { 8 * 1024 * 1024 }
 
   init(source: Source) {
@@ -26,7 +27,7 @@ struct APIContext: RequestContext {
 }
 
 struct Authentication: RouterMiddleware {
-  let verify: @Sendable (String) async throws -> String
+  let verify: @Sendable (String) async throws -> (owner: String, expires: Date)
 
   func handle(
     _ request: Request, context: APIContext, next: (Request, APIContext) async throws -> Response
@@ -36,7 +37,9 @@ struct Authentication: RouterMiddleware {
       value.prefix(7).lowercased() == "bearer ", value.count > 7
     else { throw HTTPError(.unauthorized) }
     var context = context
-    context.owner = try await verify(String(value.dropFirst(7)))
+    let identity = try await verify(String(value.dropFirst(7)))
+    context.owner = identity.owner
+    context.expires = identity.expires
     var response = try await next(request, context)
     response.headers[.cacheControl] = "no-store"
     return response
@@ -110,7 +113,7 @@ actor IdentityProvider {
     return loaded
   }
 
-  func verify(_ token: String) async throws -> String {
+  func verify(_ token: String) async throws -> (owner: String, expires: Date) {
     let header: JWTHeader
     do {
       header = try DefaultJWTParser().parse(Array(token.utf8), as: AccessToken.self).header
@@ -141,7 +144,7 @@ actor IdentityProvider {
       guard claims.iss == settings.issuer, !claims.sub.isEmpty else {
         throw HTTPError(.unauthorized)
       }
-      return settings.owner(claims.sub)
+      return (settings.owner(claims.sub), claims.exp.value)
     } catch { throw HTTPError(.unauthorized) }
   }
 }

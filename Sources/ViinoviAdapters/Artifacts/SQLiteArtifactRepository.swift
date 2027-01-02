@@ -9,14 +9,17 @@ package struct SQLiteArtifactRepository: UploadRepository {
   /// Serialized GRDB queue used for every catalog read and write.
   let queue: DatabaseQueue
   let owner: String
+  package static let defaultEventRetentionSeconds = 7 * 86400
+  let eventRetentionSeconds: Int
 
   package func scoped(to owner: String) -> Self {
-    Self(queue: queue, owner: owner)
+    Self(queue: queue, owner: owner, eventRetentionSeconds: eventRetentionSeconds)
   }
 
-  private init(queue: DatabaseQueue, owner: String) {
+  private init(queue: DatabaseQueue, owner: String, eventRetentionSeconds: Int) {
     self.queue = queue
     self.owner = owner
+    self.eventRetentionSeconds = eventRetentionSeconds
   }
   /// JSON encoder for persisted catalog values.
   private let encoder = JSONEncoder()
@@ -28,8 +31,11 @@ package struct SQLiteArtifactRepository: UploadRepository {
   /// - Parameter path: The SQLite database path, or `:memory:` for an in-memory catalog.
   /// - Throws: `ArtifactCatalogError.unsupportedCatalogVersion(_:)`, plus database and
   ///   migration errors.
-  package init(path: String, legacyOwner: String = "") throws {
+  package init(
+    path: String, legacyOwner: String = "", eventRetentionSeconds: Int? = nil
+  ) throws {
     owner = legacyOwner
+    self.eventRetentionSeconds = eventRetentionSeconds ?? Self.defaultEventRetentionSeconds
     var configuration = Configuration()
     configuration.busyMode = .timeout(5)
     queue = try DatabaseQueue(path: path, configuration: configuration)

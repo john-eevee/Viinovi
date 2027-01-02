@@ -81,6 +81,7 @@ extension API {
       try await start(request, context: context, target: context.identifier())
     }
     addHistoryRoutes(to: router)
+    addEventRoutes(to: router)
   }
 
   private func addHistoryRoutes(to router: Router<APIContext>) {
