@@ -44,7 +44,7 @@ private actor TestLauncher: VirtioFSLauncher {
   }
 }
 
-private actor SequenceExecutor: WorkflowStepExecutor {
+actor SequenceExecutor: WorkflowStepExecutor {
   let bucket: FingerprintBucket
   let cleaned: Data
   let corruptTransfer: Bool
@@ -170,7 +170,7 @@ struct WorkflowOrchestratorTests {
     return result
   }
 
-  private func testBucket(
+  func testBucket(
     _ bucket: FingerprintBucket, rejectPut: Bool
   ) -> S3ArtifactStorage.Execute {
     { request in
